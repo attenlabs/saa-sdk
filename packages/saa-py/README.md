@@ -131,10 +131,10 @@ client.feed_audio(pcm_chunk)         # bytes (int16 LE), np.int16, or np.float32
 
 `feed_audio` accepts arbitrary chunk sizes and re-chunks internally to the wire's 100 ms blocks; pass `sample_rate=` if your audio isn't already 16 kHz and it'll resample. Calling it while `enable_audio=True` raises (that would double the audio source). A runnable ElevenLabs Conversational AI example lives in [`saa-sdk/examples/elevenlabs`](https://github.com/attenlabs/saa-sdk/tree/main/examples/elevenlabs).
 
-Frames work the same way, construct with `enable_video=False` and push with `feed_video()`:
+Frames work the same way, construct with `enable_video=False` and push with `feed_video()`. Pass `server_profile="default"` as well: `enable_video=False` on its own selects the `audio_only` server profile, which ignores the frames.
 
 ```python
-client = AttentionClient(token="...", enable_video=False)
+client = AttentionClient(token="...", enable_video=False, server_profile="default")
 client.start()
 
 # in your frame callback, pre-encoded JPEG bytes, or a raw BGR np.ndarray:
@@ -142,7 +142,7 @@ client.feed_video(jpeg_bytes)        # bytes / bytearray / memoryview, sent as-i
 client.feed_video(bgr_frame)         # np.ndarray, JPEG-encoded at CameraConfig.jpeg_quality
 ```
 
-Calling `feed_video` while `enable_video=True` raises. Mix freely: `enable_video=False` with the internal mic gives audio-only with external frames, or `enable_audio=False` + `feed_audio()` while the SDK still grabs camera frames.
+Then keep frames coming: a session on that profile that gets no video for more than 15 s is closed (see above). Calling `feed_video` while `enable_video=True` raises. Mix freely: the internal mic with external frames (`enable_video=False`, `server_profile="default"`), or `enable_audio=False` + `feed_audio()` while the SDK still grabs camera frames.
 
 ### Events
 

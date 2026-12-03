@@ -22,7 +22,7 @@ from .capture import (
     MicCapture,
     MicConfig,
     _cv2,
-    _linear_downsample,
+    _StreamResampler,
 )
 from .events import (
     AttentionErrorEvent,
@@ -143,6 +143,8 @@ class AttentionClient:
         # arbitrary-sized fed audio into the same 100 ms blocks the mic path
         # produces, so the server sees an identical cadence either way.
         self._feed_buffer = np.zeros(0, dtype=np.float32)
+        # feed_audio() at another rate: keeps filter and phase state between calls
+        self._feed_resampler: Optional[_StreamResampler] = None
         self._feed_lock = threading.Lock()
 
         self._sent_audio = 0
@@ -288,6 +290,7 @@ class AttentionClient:
         self._reconnecting = False
         with self._feed_lock:
             self._feed_buffer = np.zeros(0, dtype=np.float32)
+            self._feed_resampler = None
 
     # ── control ───────────────────────────────────────────────────
 
@@ -400,10 +403,13 @@ class AttentionClient:
         samples = _to_float32_mono(audio)
         if samples.size == 0:
             return
-        if sample_rate != TARGET_AUDIO_RATE:
-            samples = _linear_downsample(samples, sample_rate, TARGET_AUDIO_RATE)
 
         with self._feed_lock:
+            if sample_rate != TARGET_AUDIO_RATE:
+                # One stateful resampler per input rate, so chunk sizes don't matter.
+                if self._feed_resampler is None or self._feed_resampler.from_rate != sample_rate:
+                    self._feed_resampler = _StreamResampler(sample_rate, TARGET_AUDIO_RATE)
+                samples = self._feed_resampler.process(samples)
             self._feed_buffer = np.concatenate([self._feed_buffer, samples])
             chunks: list[np.ndarray] = []
             while len(self._feed_buffer) >= SEND_INTERVAL_SAMPLES:

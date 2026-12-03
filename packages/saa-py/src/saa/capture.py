@@ -62,6 +62,8 @@ class MicCapture:
         self._muted = False
         self._buffer = np.zeros(0, dtype=np.float32)
         self._src_rate = TARGET_AUDIO_RATE
+        # Set when the stream runs at the device's native rate instead of 16 kHz.
+        self._resampler: Optional[_StreamResampler] = None
         self._lock = threading.Lock()
 
     def start(self) -> None:
@@ -83,9 +85,9 @@ class MicCapture:
         )
         native_rate = int(device_info["default_samplerate"])
 
-        # Prefer asking PortAudio for 16 kHz directly — its C-side resampler
-        # is higher quality than our linear interpolator. Fall back to the
-        # device's native rate + manual downsample if the host API refuses.
+        # Prefer asking PortAudio for 16 kHz directly, so the host does the
+        # resampling. Fall back to the device's native rate and our own
+        # _StreamResampler if the host API refuses.
         try:
             self._stream = sd.InputStream(
                 samplerate=TARGET_AUDIO_RATE,
@@ -95,6 +97,7 @@ class MicCapture:
                 callback=self._audio_callback,
             )
             self._src_rate = TARGET_AUDIO_RATE
+            self._resampler = None
         except Exception:
             self._stream = sd.InputStream(
                 samplerate=native_rate,
@@ -104,6 +107,10 @@ class MicCapture:
                 callback=self._audio_callback,
             )
             self._src_rate = native_rate
+            self._resampler = (
+                _StreamResampler(native_rate, TARGET_AUDIO_RATE)
+                if native_rate != TARGET_AUDIO_RATE else None
+            )
         self._stream.start()
 
     def _audio_callback(self, indata, frames, time_info, status):
@@ -112,8 +119,8 @@ class MicCapture:
         # accumulator; keep streaming audio every tick so the server's
         # attention inference stays live during AI playback.
         samples = indata[:, 0] if indata.ndim > 1 else indata.ravel()
-        if self._src_rate != TARGET_AUDIO_RATE:
-            samples = _linear_downsample(samples, self._src_rate, TARGET_AUDIO_RATE)
+        if self._resampler is not None:
+            samples = self._resampler.process(samples)
 
         with self._lock:
             self._buffer = np.concatenate([self._buffer, samples])
@@ -240,15 +247,60 @@ class CameraCapture:
             self._cap = None
 
 
-def _linear_downsample(samples: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
-    if src_rate == dst_rate or len(samples) == 0:
-        return samples
-    ratio = src_rate / dst_rate
-    out_len = int(len(samples) / ratio)
-    if out_len == 0:
-        return np.zeros(0, dtype=samples.dtype)
-    indices = np.arange(out_len) * ratio
-    lo = np.floor(indices).astype(np.int64)
-    hi = np.clip(lo + 1, 0, len(samples) - 1)
-    frac = (indices - lo).astype(samples.dtype)
-    return samples[lo] * (1 - frac) + samples[hi] * frac
+def _low_pass_taps(from_rate: float, to_rate: float) -> np.ndarray:
+    """Low-pass taps for downsampling ``from_rate`` to ``to_rate``: a
+    Blackman-windowed sinc with its -6 dB point at 0.45 × to_rate and its
+    stopband starting at the output Nyquist (to_rate / 2), so nothing above it
+    folds back into the band."""
+    cutoff = 0.45 * to_rate
+    transition = 0.1 * to_rate  # Blackman: transition ≈ 5.5 × from_rate / taps
+    n = int(np.ceil(5.5 * from_rate / transition))
+    if n % 2 == 0:
+        n += 1
+    fc = cutoff / from_rate
+    x = np.arange(n) - (n - 1) / 2
+    taps = 2 * fc * np.sinc(2 * fc * x) * np.blackman(n)
+    return taps / taps.sum()
+
+
+class _StreamResampler:
+    """Resamples mono float32 audio that arrives in chunks of any size: a
+    low-pass filter when downsampling, then linear interpolation. The filter
+    history and the read position carry over from one chunk to the next, so
+    the output rate is exact and chunk boundaries leave no gaps. Same algorithm
+    as saa-js's StreamResampler (capture.ts and audio-processor.js); keep them
+    in step."""
+
+    def __init__(self, from_rate: float, to_rate: float):
+        if not (from_rate > 0 and to_rate > 0):
+            raise ValueError(f"sample rates must be positive, got {from_rate} -> {to_rate}")
+        self.from_rate = from_rate
+        self.to_rate = to_rate
+        self._step = from_rate / to_rate
+        self._taps = _low_pass_taps(from_rate, to_rate) if from_rate > to_rate else None
+        self._history = np.zeros(0 if self._taps is None else len(self._taps) - 1, dtype=np.float32)
+        self._carry = np.zeros(0, dtype=np.float32)
+        self._pos = 0.0
+
+    def process(self, x: np.ndarray) -> np.ndarray:
+        if self._step == 1 or len(x) == 0:
+            return x
+        x = np.asarray(x, dtype=np.float32)
+        if self._taps is not None:
+            ext = np.concatenate([self._history, x])
+            self._history = ext[len(x):].copy()
+            x = np.convolve(ext, self._taps, mode="valid").astype(np.float32)
+
+        buf = np.concatenate([self._carry, x])
+        # Read positions pos, pos + step, ... while there is a sample after each.
+        count = max(0, int(np.ceil((len(buf) - 1 - self._pos) / self._step)))
+        pos = self._pos + self._step * np.arange(count)
+        pos = pos[pos + 1 < len(buf)]  # float rounding can overshoot by one
+        i = pos.astype(np.int64)
+        out = buf[i] + (buf[i + 1] - buf[i]) * (pos - i).astype(np.float32)
+
+        next_pos = self._pos + self._step * len(pos)
+        keep_from = min(int(next_pos), len(buf))
+        self._carry = buf[keep_from:].copy()
+        self._pos = next_pos - keep_from
+        return out
