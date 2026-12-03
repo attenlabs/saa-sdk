@@ -9,6 +9,21 @@ Published registries:
 - [`saa-livekit-client`](https://pypi.org/project/saa-livekit-client/) on PyPI
 - [`saa-pipecat-client`](https://pypi.org/project/saa-pipecat-client/) on PyPI
 
+## 2026-12-03
+
+### `attenlabs-saa` 0.9.2 · `@attenlabs/saa-js` 0.8.2
+
+- **`@attenlabs/saa-js`: mic capture now sends exactly 16,000 samples a second.**
+  - The capture worklet used to resample each 128-sample render quantum on its own and drop the remainder. At 48 kHz it sent 15,750 samples a second labelled as 16 kHz (about 15,850 at 44.1 kHz), with a gap in every quantum and no anti-alias filter.
+  - It now runs a stateful resampler: a low-pass filter, then linear interpolation, with the filter history and read position carried across quanta.
+- **`@attenlabs/saa-js`: `feedAudio()` keeps its resampling state between calls.** With a `sampleRate` other than 16 kHz it uses the same resampler, so chunk sizes no longer matter.
+- **`@attenlabs/saa-js`: `audio.targetSampleRate` is deprecated.** It was documented as the rate audio is resampled to, but it never had an effect: audio always goes out at 16 kHz, the wire's rate. It still type-checks, and will be removed in a future major version.
+- **`attenlabs-saa`: `feed_audio()` and the mic's fallback use the same resampler.**
+  - With a `sample_rate` other than 16 kHz, `feed_audio()` used to resample each chunk on its own and drop the remainder, with no anti-alias filter. How short the audio came out depended on the chunk size: 1.6% at 48 kHz in 128-sample chunks, about 0.4% in 512-sample chunks, nothing in 480-sample chunks. The mic did the same when the device wouldn't open at 16 kHz and fell back to its native rate.
+  - Both now keep the filter history and read position between chunks, so the rate is exact whatever the chunk sizes.
+  - `feed_audio()` raises `ValueError` for a `sample_rate` that isn't positive.
+- **Docs:** `@attenlabs/saa-js` and `attenlabs-saa`: the examples that push video frames now pass `serverProfile: "default"` (`server_profile="default"`). With `enableVideo: false` (`enable_video=False`) alone, the session gets the `audio_only` profile, which ignores pushed frames.
+
 ## 2026-11-02
 
 ### `attenlabs-saa` 0.9.1 · `@attenlabs/saa-js` 0.8.1
