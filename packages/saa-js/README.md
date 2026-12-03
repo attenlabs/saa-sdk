@@ -51,7 +51,6 @@ await client.start({ videoElement: videoEl });
 | `video.width`      | number   | `1920`                               | Capture width. |
 | `video.height`     | number   | `1080`                               | Capture height. |
 | `video.jpegQuality`| number   | `0.5`                                | JPEG quality (0-1). |
-| `audio.targetSampleRate` | number | `16000`                         | Sample rate audio is resampled to before sending. |
 | `audio.onAudioFrame`| function | none                                | Called with each captured 16-bit PCM frame (`ArrayBuffer`). |
 | `audio.onWorkletError`| function | none                              | Called when the capture worklet throws (also emitted as an `error` event). |
 | `audio.onContextStateChange`| function | none                        | Called with the `AudioContext` state string on change (e.g. `suspended`, `interrupted`). |
@@ -153,12 +152,23 @@ await client.start({ videoElement: videoEl, mediaStream: stream });
 or non-browser sources:
 
 ```ts
-const client = new AttentionClient({ token, enableAudio: false, enableVideo: false });
+const client = new AttentionClient({
+  token,
+  enableAudio: false,
+  enableVideo: false,
+  serverProfile: "default",                  // keep the audio + video processor
+});
 await client.start();                        // opens the WS, captures nothing
 client.feedAudio(pcmChunk);                  // Float32 [-1,1] | Int16 | int16 buffer
 client.feedAudio(pcm48k, 48000);             // resampled to 16 kHz
 client.feedVideo(jpegBlob);                  // Blob | ArrayBuffer | view
 ```
+
+`enableVideo: false` on its own selects the `audio_only` server profile, which
+ignores `feedVideo()` frames, so pass `serverProfile: "default"` when you push
+video. Then keep frames coming: a session on that profile that gets no video for
+more than 15 s is closed (see [Events](#events)). For audio only, leave out both
+`serverProfile` and `feedVideo()`.
 
 Mix and match: `enableVideo: false` with internal mic for audio-only, or
 `enableAudio: false` + `feedAudio()` while the SDK still grabs camera frames.

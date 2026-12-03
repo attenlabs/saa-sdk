@@ -16,7 +16,7 @@ import {
   createAudioPipeline,
   startVideoPipeline,
   toFloat32Mono,
-  resampleLinear,
+  StreamResampler,
   floatToPcm16,
   TARGET_SAMPLE_RATE,
   SEND_INTERVAL_SAMPLES,
@@ -97,6 +97,8 @@ export class AttentionClient {
   // false for a caller-supplied stream — stop() won't stop its tracks
   private ownsStream = true;
   private feedBuffer = new Float32Array(0); // feedAudio() carry-over
+  // feedAudio() at another rate: keeps filter and phase state between calls
+  private feedResampler: StreamResampler | null = null;
 
   // server-assigned id
   private sessionId: string | null = null;
@@ -382,6 +384,7 @@ export class AttentionClient {
     this.sessionId = null;
     this.micMuted = false;
     this.feedBuffer = new Float32Array(0);
+    this.feedResampler = null;
     // leave stopping=true; start() resets it. A reconnect in-flight during
     // stop() must keep seeing stopping=true until a fresh start().
   }
@@ -432,7 +435,11 @@ export class AttentionClient {
     let samples = toFloat32Mono(audio);
     if (samples.length === 0) return;
     if (sampleRate !== TARGET_SAMPLE_RATE) {
-      samples = resampleLinear(samples, sampleRate, TARGET_SAMPLE_RATE);
+      // One stateful resampler per input rate, so chunk sizes don't matter.
+      if (this.feedResampler?.fromRate !== sampleRate) {
+        this.feedResampler = new StreamResampler(sampleRate, TARGET_SAMPLE_RATE);
+      }
+      samples = this.feedResampler.process(samples);
     }
 
     const combined = new Float32Array(this.feedBuffer.length + samples.length);

@@ -5,6 +5,10 @@ export interface VideoCaptureOptions {
 }
 
 export interface AudioCaptureOptions {
+  /**
+   * @deprecated Has no effect, and never had one: audio always goes out at
+   * 16 kHz, the wire's rate. Will be removed in a future major version.
+   */
   targetSampleRate?: number;
   onAudioFrame?: (pcm16: ArrayBuffer) => void;
   onWorkletError?: (err: unknown) => void;
