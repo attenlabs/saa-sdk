@@ -48,6 +48,19 @@ class TurnReadyEvent:
     frames: list[TurnFrame] = field(default_factory=list)
     """Empty unless the server has frames_per_turn > 0."""
     context: Optional[str] = None  # e.g. "interjection_follow_up"; None for normal turns
+    server_turn_ready_ts_ms: Optional[float] = None
+    """The server's stamp for this turn; echo it to no_reply(). None from servers that predate it."""
+
+
+@dataclass
+class StartedEvent:
+    """The server loaded the model and the session started (again after each reconnect).
+
+    Passed to ``on_started`` listeners that take an argument; listeners
+    written without one keep being called without it.
+    """
+    session_id: Optional[str]   # the server's session id; None when it sent none
+    interrupts: Optional[bool]  # whether this session got barge-in; None from servers that predate the field
 
 
 @dataclass
@@ -72,6 +85,12 @@ class InterruptEvent:
     """
     fade_ms: int        # suggested fade duration before stopping playback
     confidence: float   # raw model confidence of the firing class-2 prediction
+
+
+@dataclass
+class InterruptsOffEvent:
+    """The server turned barge-in off for the rest of the session."""
+    reason: str  # "loop_breaker": repeated interrupts on the assistant's own voice
 
 
 @dataclass

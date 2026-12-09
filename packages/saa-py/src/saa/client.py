@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import logging
+import math
 import random
 import threading
 import time
@@ -32,9 +34,11 @@ from .events import (
     UtteranceConfigEvent,
     UtteranceEndedEvent,
     InterruptEvent,
+    InterruptsOffEvent,
     PredictionEvent,
     ReconnectedEvent,
     ReconnectingEvent,
+    StartedEvent,
     StateEvent,
     StatsEvent,
     TurnFrame,
@@ -76,6 +80,21 @@ def _append_query(url: str, **params: str) -> str:
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(q)))
 
 
+def _has_query_key(url: str, key: str) -> bool:
+    return key in dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query, keep_blank_values=True))
+
+
+def _accepts_event(func: Listener) -> bool:
+    """Whether a listener takes the event as an argument. `started` carried
+    none before 0.10.0, so listeners written then take no parameter; they keep
+    being called without one."""
+    try:
+        inspect.signature(func).bind(None)
+    except (TypeError, ValueError):  # takes no argument, or has no signature to inspect
+        return False
+    return True
+
+
 class AttentionClient:
     """Streams mic + webcam to the SAA inference server and emits typed events.
 
@@ -97,6 +116,7 @@ class AttentionClient:
         server_profile: Optional[str] = None,
         auto_reconnect: bool = True,
         utterance_handling: bool = False,
+        interrupts: bool = False,
     ):
         self.url = url or DEFAULT_SERVER_URL
         self.token = token
@@ -112,6 +132,8 @@ class AttentionClient:
         self.auto_reconnect = auto_reconnect
         # opt-in utterance pipeline: transcripts + addressee verdicts per utterance
         self.utterance_handling = bool(utterance_handling)
+        # opt-in barge-in: ask for `interrupt` events; started says what the session got
+        self.interrupts = bool(interrupts)
         self.threshold = _clamp01(initial_threshold)
 
         self._listeners: dict[str, list[Listener]] = {}
@@ -168,6 +190,7 @@ class AttentionClient:
     def on_config(self, func: Listener) -> Listener: return self._register("config", func)
     def on_stats(self, func: Listener) -> Listener: return self._register("stats", func)
     def on_interrupt(self, func: Listener) -> Listener: return self._register("interrupt", func)
+    def on_interrupts_off(self, func: Listener) -> Listener: return self._register("interrupts_off", func)
     def on_interjection(self, func: Listener) -> Listener: return self._register("interjection", func)
     def on_utterance_ended(self, func: Listener) -> Listener: return self._register("utterance_ended", func)
     def on_utterance_config(self, func: Listener) -> Listener: return self._register("utterance_config", func)
@@ -186,6 +209,17 @@ class AttentionClient:
                 func(*args)
             except Exception:
                 logger.exception("saa listener for '%s' raised", event)
+
+    def _emit_started(self, event: StartedEvent) -> None:
+        # the event goes only to listeners that take it (see _accepts_event)
+        for func in self._listeners.get("started", []):
+            try:
+                if _accepts_event(func):
+                    func(event)
+                else:
+                    func()
+            except Exception:
+                logger.exception("saa listener for 'started' raised")
 
     # ── lifecycle ─────────────────────────────────────────────────
 
@@ -310,6 +344,18 @@ class AttentionClient:
         self._send_control({
             "action": "responding_start" if responding else "responding_stop",
         })
+
+    def no_reply(self, turn_ts_ms: Optional[float], reason: Optional[str] = None) -> bool:
+        """No reply will play for this turn (empty transcript, STT error, your own filter, or a reply that failed or
+        was cancelled before any audio): SAA stops holding the user's next utterance for it. Pass the turn's
+        ``server_turn_ready_ts_ms``. Returns False without sending for None (an older server) or a closed socket;
+        nothing is queued."""
+        if isinstance(turn_ts_ms, bool) or not isinstance(turn_ts_ms, (int, float)) or not math.isfinite(turn_ts_ms):
+            return False
+        msg: dict = {"action": "no_reply", "turn_ts_ms": turn_ts_ms}
+        if reason:
+            msg["reason"] = reason
+        return self._send_control(msg)
 
     def set_threshold(self, value: float) -> None:
         value = _clamp01(value)
@@ -514,6 +560,9 @@ class AttentionClient:
                     resolved = _append_query(resolved, server_profile=profile)
             if self.utterance_handling:
                 resolved = _append_query(resolved, utterance_handling="1")
+            # an `interrupts` already in the URL is the caller's choice: keep it
+            if self.interrupts and not _has_query_key(url, "interrupts"):
+                resolved = _append_query(resolved, interrupts="1")
             return resolved
         allocate_url = url.rstrip("/") + "/allocate"
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
@@ -522,6 +571,8 @@ class AttentionClient:
             selectors["server_profile"] = profile
         if self.utterance_handling:
             selectors["utterance_handling"] = True
+        if self.interrupts:
+            selectors["interrupts"] = True
         if selectors:
             body = json.dumps(selectors).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -822,9 +873,16 @@ class AttentionClient:
                 duration_sec=float(msg.get("duration") or 0.0),
                 frames=frames,
                 context=str(ctx) if isinstance(ctx, str) else None,
+                server_turn_ready_ts_ms=(float(server_ts) if isinstance(server_ts, (int, float))
+                                         and not isinstance(server_ts, bool) else None),
             ))
         elif t == "started":
-            self._emit("started")
+            sid = msg.get("session_id")
+            granted = msg.get("interrupts")
+            self._emit_started(StartedEvent(
+                session_id=sid if isinstance(sid, str) else None,
+                interrupts=granted if isinstance(granted, bool) else None,
+            ))
             # `started` only means the model is loaded. Re-push the threshold
             # and re-apply mute here so a reconnected session restores its
             # state uniformly with the initial one (no separate resync path).
@@ -840,6 +898,10 @@ class AttentionClient:
             if isinstance(thr, (int, float)):
                 self.threshold = float(thr)
                 self._emit("config", ConfigEvent(model_class2_threshold=float(thr)))
+            if msg.get("interrupts") is False:
+                # the loop breaker: barge-in is off for the rest of the session
+                reason = msg.get("reason")
+                self._emit("interrupts_off", InterruptsOffEvent(reason=reason if isinstance(reason, str) else ""))
         elif t == "interrupt":
             fade_ms_raw = msg.get("fade_ms")
             conf_raw = msg.get("confidence")

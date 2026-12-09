@@ -76,6 +76,7 @@ client = AttentionClient(
     server_profile=None,           # Override server profile; auto "audio_only" when enable_video=False
     auto_reconnect=True,           # Auto-reconnect with backoff after a retriable drop
     utterance_handling=False,      # Opt into per-utterance transcripts + addressee verdicts
+    interrupts=False,              # Ask for barge-in (`interrupt` events); see Barge-in
 )
 ```
 
@@ -106,6 +107,7 @@ client = AttentionClient(
 | `mute()`                     | Signals the server to stop feeding your speech to the turn/VAD pipeline |
 | `unmute()`                   | Resumes server-side turn/VAD processing. |
 | `mark_responding(bool)`      | Tell the server an LLM response is in flight. Server stops emitting predictions while `True`. |
+| `no_reply(turn_ts_ms, reason=None)` | No reply will play for this turn: pass its `turn.server_turn_ready_ts_ms`. The server stops holding the user's next utterance for it. Returns `False` when not sent. |
 | `set_threshold(value: float)` | Update device-class confidence threshold (0..1). Server acks via `config` event. |
 | `add_assistant_turn(text)`   | Utterance handling: feed back what the assistant said, as spoken. Returns `False` when the socket is not open. |
 | `set_utterance_threshold(value)` | Utterance handling: the one-sided class-1 decision threshold (0..1]. Server acks via `utterance_config`. |
@@ -157,7 +159,7 @@ def handle(event):
 | decorator             | payload                                                                  | fires when                              |
 | --------------------- | ------------------------------------------------------------------------ | --------------------------------------- |
 | `@on_connected`       | none                                                                        | WebSocket opens                         |
-| `@on_started`         | none                                                                        | Server has loaded the model             |
+| `@on_started`         | `StartedEvent` (listeners without a parameter still work)                | Server has loaded the model             |
 | `@on_warmup_complete` | none                                                                        | Model warmed up and producing predictions |
 | `@on_prediction`      | `PredictionEvent`                                                        | Each attention prediction               |
 | `@on_vad`             | `VadEvent`                                                               | Voice activity update                   |
@@ -166,6 +168,7 @@ def handle(event):
 | `@on_config`          | `ConfigEvent`                                                            | Server acks a threshold change          |
 | `@on_stats`           | `StatsEvent`                                                             | Every ~10s with connection health       |
 | `@on_interrupt`       | `InterruptEvent`                                                         | User is barging in mid-LLM-response     |
+| `@on_interrupts_off`  | `InterruptsOffEvent`                                                     | Server turned barge-in off for the session |
 | `@on_interjection`    | `InterjectionEvent`                                                      | Proactive AI volunteer after humans go quiet |
 | `@on_utterance_ended` | `UtteranceEndedEvent`                                                    | One finished utterance with transcript + addressee verdict (opt-in) |
 | `@on_utterance_config` | `UtteranceConfigEvent`                                                  | After `started` for opted-in sessions, and after `set_utterance_threshold` |
@@ -175,6 +178,15 @@ def handle(event):
 | `@on_reconnected`     | `ReconnectedEvent`                                                       | Auto-reconnect succeeded                |
 
 ### Event types
+
+#### `StartedEvent`
+
+```python
+session_id: str | None   # the server's session id; None when it sent none
+interrupts: bool | None  # whether this session got barge-in; None from servers that predate the field
+```
+
+Passed to `@on_started` listeners that take an argument. Listeners written without one (before 0.10.0) keep being called without it.
 
 #### `PredictionEvent`
 
@@ -207,6 +219,7 @@ audio_base64: str          # same audio as base64, ready for OpenAI Realtime, et
 duration_sec: float        # duration in seconds
 frames: list[TurnFrame]    # JPEG stills, empty unless the server has frames_per_turn > 0
 context: str | None        # e.g. "interjection_follow_up"; None for normal turns
+server_turn_ready_ts_ms: float | None  # the server's stamp for this turn, for no_reply(); None from older servers
 ```
 
 #### `ConfigEvent`
@@ -240,6 +253,14 @@ consumer's job is to (a) fade and stop its local LLM playback over
 `fade_ms`, (b) cancel any in-flight LLM response, and (c) re-open the mic
 immediately (do not wait for the fade to finish, or the user's continued
 speech is dropped for the duration of the fade).
+
+#### `InterruptsOffEvent`
+
+```python
+reason: str  # "loop_breaker": repeated interrupts on the assistant's own voice
+```
+
+The server turned barge-in off for the rest of the session. See [Asking for barge-in](#asking-for-barge-in).
 
 #### `InterjectionEvent`
 
@@ -346,6 +367,14 @@ def on_llm_done():
     client.mark_responding(False)
 ```
 
+Call `client.no_reply(turn.server_turn_ready_ts_ms, reason)` for any turn no reply will play for:
+
+- the transcript is empty, or STT failed;
+- your own filter withheld it (a text gate, an echo check);
+- your reply failed, came back empty, or was cancelled before any audio played.
+
+Call it as soon as you know, once per turn. Don't call it for turns you answer: `mark_responding(True)` does that. Without it, the server waits up to 5 s for a reply that never comes, and suppresses the user's next utterance meanwhile. `reason` is optional and only logged (`empty_transcript`, `stt_error`, `gate`, `echo_guard`, `llm_error`, `empty_reply`, `cancelled`). Nothing is sent, and `False` is returned, when the turn has no stamp (an older server) or the socket is closed; it is never queued for a reconnect.
+
 ### Barge-in (interrupt) handling
 
 When the server detects the user trying to take the turn back while the
@@ -366,7 +395,39 @@ def _(event):
 The server has already moved its state machine to `listening` and
 pre-rolled the user's recent audio into the chunk accumulator by the time
 this event arrives. The next `turn_ready` event will carry the user's
-actual barge-in question.
+actual barge-in question. If nothing is said after the interrupt, the server
+sends `state` `cancelled` instead, and your app can resume or repeat what it
+was saying.
+
+#### Asking for barge-in
+
+Pass `interrupts=True` to ask for barge-in. The model serving the session
+decides whether it gets it: some models give it only to sessions that ask,
+others have it on either way. `started` says what this session got:
+
+```python
+client = AttentionClient(token="...", enable_video=False,
+                         server_profile="instant_audio_only", interrupts=True)
+
+@client.on_started
+def _(started):
+    print("barge-in on:", started.interrupts)  # None from servers that predate the field
+
+@client.on_interrupts_off
+def _(event):
+    print("barge-in turned off:", event.reason)
+```
+
+- Ask only when the audio you send is echo-cancelled. The SDK's own mic
+  doesn't cancel echo, so with speakers the assistant's own voice triggers
+  interrupts: use headphones, or feed echo-cancelled audio with
+  `feed_audio()`. After 3 interrupts on responses that had speech from their
+  first second, the server turns barge-in off for the session and sends
+  `interrupts_off` with `reason="loop_breaker"`.
+- Without `interrupts=True` nothing changes.
+- Barge-in reacts to any speech over the assistant, including side talk to
+  another person; route the turn that follows through your own addressee
+  check if that matters to you.
 
 See [**saa-py-demo**](https://github.com/attenlabs/saa-py-demo) for a full working example with OpenAI Realtime.
 
