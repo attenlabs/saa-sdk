@@ -24,9 +24,9 @@ export type ServerMessage =
       context?: string;
       server_turn_ready_ts_ms?: number;
     }
-  | { type: "started"; session_id?: string | null }
+  | { type: "started"; session_id?: string | null; interrupts?: boolean }
   | { type: "warmup_complete"; session_id?: string | null }
-  | { type: "config"; model_class2_threshold: number }
+  | { type: "config"; model_class2_threshold?: number; interrupts?: boolean; reason?: string }
   | { type: "interrupt"; fade_ms?: number; confidence?: number }
   | {
       type: "interjection";

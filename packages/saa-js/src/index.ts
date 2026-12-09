@@ -13,6 +13,8 @@ export type {
   TurnReadyEvent,
   ConfigEvent,
   InterruptEvent,
+  InterruptsOffEvent,
+  StartedEvent,
   InterjectionEvent,
   UtteranceEndedEvent,
   UtteranceConfigEvent,

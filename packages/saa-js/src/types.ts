@@ -35,6 +35,17 @@ export interface AttentionClientOptions {
    * conditioned on that history.
    */
   utteranceHandling?: boolean;
+  /**
+   * Ask for SAA's barge-in: while the assistant plays (between
+   * `markResponding(true)` and `markResponding(false)`), the server sends
+   * `interrupt` when the user talks over it. Off by default. The model
+   * serving the session decides whether it gets it; `started.interrupts`
+   * says what it got.
+   * Ask only when the mic audio is echo-cancelled: otherwise the assistant's
+   * own voice triggers interrupts, and the server turns them off for the
+   * session (`interruptsOff`).
+   */
+  interrupts?: boolean;
 }
 
 export interface StartOptions {
@@ -167,9 +178,21 @@ export interface ReconnectedEvent {
   attempts: number;
 }
 
+export interface StartedEvent {
+  /** The server's session id, or null when it sent none. */
+  sessionId: string | null;
+  /** Whether this session got SAA's barge-in; null from servers that predate the field. */
+  interrupts: boolean | null;
+}
+
+export interface InterruptsOffEvent {
+  /** Why the server turned interrupts off ("loop_breaker": repeated fires on the assistant's own voice). */
+  reason: string;
+}
+
 export type AttentionEventMap = {
   connected: void;
-  started: void;
+  started: StartedEvent;
   warmupComplete: void;
   prediction: PredictionEvent;
   vad: VadEvent;
@@ -182,6 +205,7 @@ export type AttentionEventMap = {
   reconnecting: ReconnectingEvent;
   reconnected: ReconnectedEvent;
   interrupt: InterruptEvent;
+  interruptsOff: InterruptsOffEvent;
   interjection: InterjectionEvent;
   utteranceEnded: UtteranceEndedEvent;
   utteranceConfig: UtteranceConfigEvent;

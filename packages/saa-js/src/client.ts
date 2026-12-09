@@ -23,7 +23,12 @@ import {
   type AudioPipeline,
   type VideoPipeline,
 } from "./capture.js";
-import { applyServerProfileToWsUrl, allocateBody, applyUtteranceHandlingToWsUrl } from "./url.js";
+import {
+  applyServerProfileToWsUrl,
+  allocateBody,
+  applyInterruptsToWsUrl,
+  applyUtteranceHandlingToWsUrl,
+} from "./url.js";
 
 const WS_PING_INTERVAL_MS = 5000;
 const WS_PONG_TIMEOUT_MS = 15000;
@@ -485,6 +490,20 @@ export class AttentionClient {
     });
   }
 
+  /**
+   * No reply will play for this turn (empty transcript, STT error, your own
+   * filter, or a reply that failed or was cancelled before any audio): SAA
+   * stops holding the user's next utterance for it. Pass the turn's
+   * `serverTurnReadyTsMs`. Returns false without sending for a null
+   * timestamp (an older server) or a closed socket; nothing is queued.
+   */
+  noReply(turnTsMs: number | null, reason?: string): boolean {
+    if (typeof turnTsMs !== "number" || !Number.isFinite(turnTsMs)) return false;
+    const msg: Record<string, unknown> = { action: "no_reply", turn_ts_ms: turnTsMs };
+    if (reason) msg.reason = reason;
+    return this.sendControl(msg);
+  }
+
   setThreshold(value: number): void {
     const next = clamp01(value);
     this.threshold = next;
@@ -588,9 +607,12 @@ export class AttentionClient {
     if (url.startsWith("ws://") || url.startsWith("wss://")) {
       //  bake the server_profile into the query (the backend
       // /ws reads it); precedence handled in applyServerProfileToWsUrl.
-      const resolved = applyUtteranceHandlingToWsUrl(
-        applyServerProfileToWsUrl(url, serverProfile, this.enableVideo),
-        this.opts.utteranceHandling === true,
+      const resolved = applyInterruptsToWsUrl(
+        applyUtteranceHandlingToWsUrl(
+          applyServerProfileToWsUrl(url, serverProfile, this.enableVideo),
+          this.opts.utteranceHandling === true,
+        ),
+        this.opts.interrupts === true,
       );
       this.httpOrigin = wsUrlToHttpOrigin(resolved);
       return resolved;
@@ -604,6 +626,7 @@ export class AttentionClient {
     // legacy default profile.
     const body = allocateBody(
       serverProfile, this.enableVideo, this.opts.utteranceHandling === true,
+      this.opts.interrupts === true,
     );
     if (body) headers["Content-Type"] = "application/json";
     const r = await fetch(allocateUrl, { method: "POST", headers, body });
@@ -830,7 +853,10 @@ export class AttentionClient {
         if (typeof msg.session_id === "string") {
           this.sessionId = msg.session_id;
         }
-        this.emit("started");
+        this.emit("started", {
+          sessionId: typeof msg.session_id === "string" ? msg.session_id : null,
+          interrupts: typeof msg.interrupts === "boolean" ? msg.interrupts : null,
+        });
         // `started` only means the model is loaded and session has started.
         // Re-push threshold + mute here so a reconnected session restores state
         // uniformly with the initial one (no separate resync path).
@@ -848,6 +874,11 @@ export class AttentionClient {
           this.threshold = msg.model_class2_threshold;
           this.emit("config", {
             modelClass2Threshold: msg.model_class2_threshold,
+          });
+        }
+        if (msg.interrupts === false) {
+          this.emit("interruptsOff", {
+            reason: typeof msg.reason === "string" ? msg.reason : "",
           });
         }
         break;

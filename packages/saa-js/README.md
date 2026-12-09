@@ -47,6 +47,7 @@ await client.start({ videoElement: videoEl });
 | `autoReconnect`    | boolean  | `true`                               | Reconnect with backoff after an unclean mid-session drop. Set `false` to surface the drop as an `error` instead. |
 | `serverProfile`    | string   | inferred                             | Server processor variant. Defaults to `"audio_only"` when `enableVideo: false`, else the full processor. Pass `"default"` to force the full processor without local video. |
 | `utteranceHandling` | boolean | `false`                              | Opt into utterance handling: per-utterance transcripts with an addressee verdict, delivered as `utteranceEnded`. See [Utterance handling](#utterance-handling). |
+| `interrupts`       | boolean  | `false`                              | Ask for SAA's barge-in: `interrupt` events when the user talks over the assistant. Echo-cancelled audio only. See [Barge-in](#barge-in). |
 | `workletUrl`       | string   | bundled                              | URL of the audio-capture AudioWorklet module. Override only when self-hosting the worklet. |
 | `video.width`      | number   | `1920`                               | Capture width. |
 | `video.height`     | number   | `1080`                               | Capture height. |
@@ -65,6 +66,7 @@ await client.start({ videoElement: videoEl });
 | `feedVideo(jpeg)`           | Push an externally-captured JPEG frame (requires `enableVideo: false`). Accepts a `Blob`, `ArrayBuffer`, or view. |
 | `mute()` / `unmute()`       | Pause or resume audio. |
 | `markResponding(boolean)`   | Signal that your app is responding, pauses predictions until finished. |
+| `noReply(turnTsMs, reason?)` | No reply will play for this turn: pass its `turnReady.serverTurnReadyTsMs`. SAA stops holding the user's next utterance for it. Returns `false` when not sent. See [LLM integration](#llm-integration). |
 | `setThreshold(value)`       | Update the confidence threshold (0-1). |
 | `addAssistantTurn(text)`    | Utterance handling: feed back what the assistant said, as spoken. Returns `false` when the socket is not open. |
 | `setUtteranceThreshold(value)` | Utterance handling: the one-sided class-1 decision threshold (0-1]. Server acks via `utteranceConfig`. |
@@ -78,15 +80,16 @@ await client.start({ videoElement: videoEl });
 | Event            | Payload |
 | ---------------- | ------- |
 | `connected`      | none |
-| `started`        | none |
+| `started`        | `{ sessionId, interrupts }` |
 | `warmupComplete` | none |
 | `prediction`     | `{ cls, rawCls, confidence, source, numFaces, responding }` |
 | `vad`            | `{ probability, isSpeech }` |
 | `state`          | `{ state }` (one of `listening`, `sending`, `cancelled`, `idle`) |
-| `turnReady`      | `{ audioBase64, audioPcm16, durationSec, frames, context }` |
+| `turnReady`      | `{ audioBase64, audioPcm16, durationSec, serverTurnReadyTsMs, frames, context }` |
 | `config`         | `{ modelClass2Threshold }` |
 | `stats`          | `{ rttMs, bufferedAmount, sentVideo, skippedVideo, sentAudio, uptimeMs }` |
 | `interrupt`      | `{ fadeMs, confidence }` |
+| `interruptsOff`  | `{ reason }` |
 | `interjection`   | `{ reason, audioBase64, audioPcm16, durationSec }` |
 | `utteranceEnded` | `{ seq, text, prediction, confidence, decision, reason, startS, endS, truncated, assistantTurns, preview, latencyMs, audioBase64, audioPcm16 }` |
 | `utteranceConfig` | `{ enabled, class1Threshold, preview, reason }` |
@@ -128,11 +131,59 @@ This stream is independent of `turnReady`: the two will not line up one to one (
 two utterances, an utterance can straddle a class change). Drive your LLM from one or the
 other. While the feature is in preview, `preview` is `true` and the verdict is preview grade; the server delivers transcripts and does not retain them.
 
+## Barge-in
+
+Opt in with `interrupts: true`. While your app plays a response (between `markResponding(true)`
+and `markResponding(false)`), the server sends `interrupt` when the user starts talking over it:
+stop or fade your playback and cancel the LLM response. The user's speech, including some
+audio from just before the interrupt, then arrives as a normal `turnReady`. If nothing is said after
+the interrupt, the server sends `state` `cancelled` instead, and your app can resume or repeat
+what it was saying.
+
+```js
+const client = new AttentionClient({
+  token, enableVideo: false, serverProfile: "instant_audio_only", interrupts: true,
+});
+
+client.on("started", (s) => console.log("barge-in on:", s.interrupts));
+client.on("interrupt", () => player.fadeOut());
+client.on("interruptsOff", (e) => console.warn("barge-in turned off:", e.reason));
+```
+
+- The model serving the session decides whether it gets barge-in, so check
+  `started.interrupts` for what this session got (`null` from servers that predate the field).
+  Without the option nothing changes.
+- Ask only when the mic audio is echo-cancelled (a browser `getUserMedia` mic with
+  `echoCancellation`). Without echo cancelling the assistant's own voice triggers interrupts. After
+  3 interrupts on responses that had speech from their first second, the server turns barge-in
+  off for the session and sends `interruptsOff` with `reason: "loop_breaker"`.
+- Barge-in reacts to any speech over the assistant, including side talk to another person;
+  route the turn that follows through your own addressee check if that matters to you.
+
 ## LLM integration
 
 The SDK captures speech but does **not** route it to an LLM. SAA is model-agnostic and drop-in: use the `turnReady` event to forward only device-directed audio to any model, ASR, or voice stack you like.
 
 When your LLM starts responding, call `client.mute()` and `client.markResponding(true)`. When it finishes, call `client.unmute()` and `client.markResponding(false)`.
+
+Call `client.noReply(turn.serverTurnReadyTsMs, reason)` for any turn no reply will play for:
+
+- the transcript is empty, or STT failed;
+- your own filter withheld it (a text gate, an echo check);
+- your reply failed, came back empty, or was cancelled before any audio played.
+
+Call it as soon as you know, once per turn. Don't call it for turns you answer: `markResponding(true)` does that. Without it, SAA waits up to 5 s for a reply that never comes, and suppresses the user's next utterance meanwhile. `reason` is optional and only logged (`empty_transcript`, `stt_error`, `gate`, `echo_guard`, `llm_error`, `empty_reply`, `cancelled`). Nothing is sent, and `false` is returned, when the turn has no timestamp (an older server) or the socket is closed; it is never queued for a reconnect.
+
+```js
+client.on("turnReady", async (turn) => {
+  const text = await transcribe(turn.audioPcm16);
+  if (!text) {
+    client.noReply(turn.serverTurnReadyTsMs, "empty_transcript");
+    return;
+  }
+  // ... answer it: markResponding(true) when playback starts
+});
+```
 
 ## External capture
 

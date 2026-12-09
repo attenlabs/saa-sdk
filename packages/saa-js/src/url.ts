@@ -45,19 +45,33 @@ export function applyUtteranceHandlingToWsUrl(url: string, enabled: boolean): st
 }
 
 /**
+ * Direct ws(s):// mode for asking for SAA's barge-in. An `interrupts` already
+ * in the URL is left alone.
+ */
+export function applyInterruptsToWsUrl(url: string, enabled: boolean): string {
+  if (!enabled) return url;
+  const u = new URL(url);
+  if (u.searchParams.has("interrupts")) return url;
+  u.searchParams.set("interrupts", "1");
+  return u.toString();
+}
+
+/**
  * Broker mode — the JSON body for POST /allocate
  *
- * Returns undefined when neither a profile nor utterance handling is selected
- * (legacy empty body).
+ * Returns undefined when no profile, utterance handling or interrupts are
+ * selected (legacy empty body).
  */
 export function allocateBody(
   serverProfile: string | undefined,
   enableVideo: boolean,
   utteranceHandling = false,
+  interrupts = false,
 ): string | undefined {
   const profile = effectiveServerProfile(serverProfile, enableVideo);
   const body: Record<string, unknown> = {};
   if (profile) body.server_profile = profile;
   if (utteranceHandling) body.utterance_handling = true;
+  if (interrupts) body.interrupts = true;
   return Object.keys(body).length ? JSON.stringify(body) : undefined;
 }
