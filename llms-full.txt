@@ -17,7 +17,8 @@ SAA is the model-agnostic addressee decision that sits between your VAD and STT.
 
 ```bash
 npm install @attenlabs/saa-js     # JavaScript / browser
-pip install attenlabs-saa          # Python (streaming SDK)
+pip install "attenlabs-saa[capture]"  # Python (streaming SDK) with its own mic + camera capture;
+                                     # plain attenlabs-saa is the wire only, for feed_audio()
 pip install saa-livekit-client     # Python (LiveKit)
 pip install saa-pipecat-client     # Python (Pipecat on Daily)
 ```
@@ -55,28 +56,43 @@ def _(turn):
 client.start()
 ```
 
-For audio-only deployments, omit `videoElement` (browser) or pass `enable_video=False` (Python).
+For audio-only deployments, construct with `enableVideo: false` and call `start()` without a `videoElement` (browser), or pass `enable_video=False` (Python).
 
 ## Events and methods
 
-The key event is `turnReady` (JS) / `turn_ready` (Python) — one device-directed utterance delivered as PCM16 @ 16 kHz. In JS the payload is `turn.audioBase64` (base64 string) and `turn.audioPcm16` (ArrayBuffer). In Python the payload is `turn.audio_base64` (base64 string) and `turn.audio_pcm16` (np.int16 array).
+The key event is `turnReady` (JS) / `turn_ready` (Python): one device-directed utterance delivered as PCM16 @ 16 kHz mono. In JS the payload carries `audioBase64` (base64 string), `audioPcm16` (Int16Array), `durationSec`, `serverTurnReadyTsMs`, `frames` and `context`. In Python it carries `audio_base64`, `audio_pcm16` (np.int16 array), `duration_sec`, `server_turn_ready_ts_ms`, `frames` and `context`.
 
-Both SDKs also emit:
+Events (JS `client.on(name)` / Python `@client.on_<name>` decorator):
 
-- `prediction` — per-frame attention prediction with `cls` (0=silent, 1=human-to-human side talk, 2=device-directed), `confidence`, `source` (`model` | `rules` | `ai_responding`), `numFaces`/`num_faces`, `responding`
-- `vad` — voice activity: `probability`, `isSpeech`/`is_speech`
-- `state` — conversation state: one of `listening`, `sending`, `cancelled`, `idle`
-- `interrupt` — user barging in during AI playback; `fadeMs`/`fade_ms`, `confidence`
-- `config` — server acks a threshold change; `modelClass2Threshold`/`model_class2_threshold`
-- `stats` — connection health every ~10s; `rttMs`/`rtt_ms`, `sentAudio`/`sent_audio`, `uptimeMs`/`uptime_s`
+- `connected` / `on_connected`: the WebSocket opened, and again after each reconnect
+- `started` / `on_started`: the session started and the model is loaded. The payload says whether the session got barge-in: `{ sessionId, interrupts }` in JS, a `StartedEvent(session_id, interrupts)` in Python (passed to listeners that take an argument). Not the ready signal.
+- `warmupComplete` / `on_warmup_complete`: predictions are live. Use it as the ready signal.
+- `prediction`: about every 250 ms, with `cls` (0=silent, 1=human-to-human side talk, 2=device-directed), `confidence`, `source` (`model` | `rules` | `ai_responding`), `numFaces`/`num_faces` and `responding`
+- `vad`: voice activity, with `probability` and `isSpeech`/`is_speech`
+- `state`: conversation state, one of `listening`, `sending`, `cancelled`, `idle`
+- `turnReady` / `on_turn_ready`: a complete device-directed turn (above)
+- `interrupt`: the user talked over the AI's reply (barge-in), with `fadeMs`/`fade_ms` and `confidence`. The next `turnReady` carries what they said; if they said nothing, `state` goes to `cancelled`.
+- `interruptsOff` / `on_interrupts_off`: the server turned barge-in off for the session, with `reason` (`"loop_breaker"`: repeated interrupts on the assistant's own voice)
+- `interjection`: people chatted, then went quiet, a cue to volunteer a reply; with `reason` and the recent audio
+- `config`: the server acknowledged a threshold change, with `modelClass2Threshold`/`model_class2_threshold`
+- `stats`: connection health about every 10 s, with `rttMs`/`rtt_ms`, `sentAudio`/`sent_audio` and `uptimeMs`/`uptime_s`
+- `error`, `disconnected`, `reconnecting`, `reconnected`: connection problems and automatic reconnects (on by default)
+- `utteranceEnded`, `utteranceConfig` (preview): a transcript and an addressee verdict per utterance, for sessions opened with `utteranceHandling: true` / `utterance_handling=True`
 
-Methods:
+Methods (JS / Python):
 
-- `mute()` / `unmute()` — pause or resume upstream audio
-- `setThreshold(value)` / `set_threshold(value)` — update device-class confidence threshold (0–1)
-- `markResponding(bool)` / `mark_responding(bool)` — signal that your app is responding; suppresses predictions during AI playback
+- `start()` / `stop()`: connect and stream, or tear everything down. In JS, `start({ videoElement })` needs the element while video capture is on.
+- `mute()` / `unmute()`: stop or resume collecting your speech into turns, for example while the AI speaks. Audio keeps streaming, so attention and barge-in detection stay live.
+- `markResponding(bool)` / `mark_responding(bool)`: the AI's reply started or stopped playing. While responding, the server suppresses normal turn detection and arms barge-in; predictions keep arriving with `responding` set. Pair every true with a later false.
+- `noReply(turnTsMs, reason?)` / `no_reply(turn_ts_ms, reason=None)`: no reply will play for a turn (an empty transcript, an STT error, your own filter, or a reply that failed or was cancelled before any audio). Pass the turn's `serverTurnReadyTsMs` / `server_turn_ready_ts_ms`, as soon as you know, so SAA stops holding the user's next utterance; without it SAA waits up to 5 s. Don't call it for turns you answer.
+- `setThreshold(value)` / `set_threshold(value)`: the device-class confidence threshold (0–1)
+- `feedAudio(audio, sampleRate?)` / `feed_audio(audio, sample_rate=16000)` and `feedVideo(jpeg)` / `feed_video(frame)`: bring your own capture, with `enableAudio: false` / `enable_audio=False` and `enableVideo: false` / `enable_video=False`. Audio at other rates is resampled to 16 kHz.
+- `addAssistantTurn(text)` / `add_assistant_turn(text)` (preview): feed back what the assistant said, for utterance handling
 
-For audio-only deployments: omit `videoElement` in the JS `start()` call, or pass `enable_video=False` to the Python `AttentionClient`.
+Options worth knowing:
+
+- `interrupts: true` / `interrupts=True` asks for barge-in. The model serving the session decides whether it gets it, and `started` says what it got. Ask only when the audio is echo-cancelled (a browser `getUserMedia` mic is; the Python SDK's own mic isn't). Otherwise the assistant's own voice triggers interrupts and the server turns them off (`interruptsOff`).
+- `serverProfile` / `server_profile` picks the server mode; it is inferred as `audio_only` when video capture is off. Pass `"default"` when you push video frames with `feedVideo()` / `feed_video()`, or the frames are ignored.
 
 ## How it composes
 
@@ -86,12 +102,12 @@ SAA is the addressee decision between your VAD and STT; it is not a VAD, wake wo
 
 - **@attenlabs/saa-js** — JavaScript / browser SDK (npm)
   Install: `npm install @attenlabs/saa-js`
-  Your app captures mic and optional camera; SAA emits typed attention events to gate your STT/LLM/TTS pipeline.
+  Captures the mic and optional camera in the browser (or takes audio and frames you feed it); SAA emits typed attention events to gate your STT/LLM/TTS pipeline.
   → [packages/saa-js](./packages/saa-js)
 
 - **attenlabs-saa** — Python streaming SDK (PyPI)
-  Install: `pip install attenlabs-saa`
-  Same streaming model as saa-js but for Python. Captures mic and webcam via sounddevice and opencv-python; also accepts externally-fed audio via `feed_audio()` for ElevenLabs, Twilio, and similar stacks.
+  Install: `pip install "attenlabs-saa[capture]"` (or plain `attenlabs-saa` for the wire only)
+  Same streaming model as saa-js but for Python. With the `[capture]` extra it captures mic and webcam (sounddevice, opencv-python); the base install takes audio you feed it with `feed_audio()`, for ElevenLabs, Twilio and similar stacks.
   → [packages/saa-py](./packages/saa-py)
 
 - **saa-livekit-client** — LiveKit Agents integration (PyPI)

@@ -2,12 +2,12 @@
 
 > SAA is the addressee layer for voice agents: one decision per utterance about whether speech was meant for your agent — so background speech, side conversations, and the agent's own TTS echo are filtered out before STT, LLM, or TTS. No wake word, model-agnostic, drop-in for the voice stack you already use. The classifier, model, and weights run server-side on attention labs' hosted service; the SDKs published on npm and PyPI are thin Apache-2.0 clients that only capture, encode, and stream media.
 
-The mental model: audio in -> addressee gate (the SAA decision) -> only addressed audio out. You capture the media; SAA emits typed events. The key event is `turnReady` / `turn_ready` — one device-directed utterance (PCM16 @ 16 kHz), ready to forward to your STT or LLM. The SDKs also emit `prediction`, `vad`, `state`, `interrupt`, `config`, and `stats`, and expose `mute`/`unmute`, `setThreshold`/`set_threshold`, and `markResponding`/`mark_responding`.
+The mental model: audio in -> addressee gate (the SAA decision) -> only addressed audio out. You capture the media; SAA emits typed events. The key event is `turnReady` / `turn_ready` — one device-directed utterance (PCM16 @ 16 kHz), ready to forward to your STT or LLM. The SDKs also emit `prediction`, `vad`, `state`, `interrupt`, `config`, `stats` and lifecycle events (`warmupComplete` / `on_warmup_complete` is the ready signal), and expose `mute`/`unmute`, `setThreshold`/`set_threshold`, `markResponding`/`mark_responding` and `noReply`/`no_reply`. Barge-in is opt-in: `interrupts: true` / `interrupts=True`. The full list is in [llms-full.txt](./llms-full.txt).
 
 ## Install
 
 - JavaScript / browser: `npm install @attenlabs/saa-js`
-- Python (streaming SDK): `pip install attenlabs-saa`
+- Python (streaming SDK): `pip install "attenlabs-saa[capture]"` for the SDK's own mic and camera; plain `attenlabs-saa` is the wire only, for audio you push with `feed_audio()`
 - Python (LiveKit): `pip install saa-livekit-client`
 - Python (Pipecat on Daily): `pip install saa-pipecat-client`
 - API key: https://attentionlabs.ai
@@ -26,6 +26,7 @@ await client.start({ videoElement: document.querySelector("video") });
 Python:
 
 ```python
+import os
 from saa import AttentionClient
 client = AttentionClient(token=os.environ["SAA_API_KEY"])
 
@@ -36,7 +37,7 @@ def _(turn):
 client.start()
 ```
 
-Audio-only deployments: omit `videoElement` (browser) or pass `enable_video=False` (Python).
+Audio-only deployments: construct with `enableVideo: false` and call `start()` without a `videoElement` (browser), or pass `enable_video=False` (Python).
 
 To see live device-directed predictions on your own mic, run [examples/python](./examples/python) (terminal; set `SAA_API_KEY`) or [examples/web](./examples/web) (browser; paste your token) — your SAA API key is all you need.
 
