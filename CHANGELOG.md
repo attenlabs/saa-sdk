@@ -9,6 +9,16 @@ Published registries:
 - [`saa-livekit-client`](https://pypi.org/project/saa-livekit-client/) on PyPI
 - [`saa-pipecat-client`](https://pypi.org/project/saa-pipecat-client/) on PyPI
 
+## 2026-12-09
+
+### `attenlabs-saa` 0.10.0 · `@attenlabs/saa-js` 0.9.0
+
+- **`noReply(turnTsMs, reason?)`** (`no_reply(turn_ts_ms, reason=None)`): tell SAA that no reply will play for a turn (an empty transcript, an STT error, your own filter, or a reply that failed or was cancelled before any audio), echoing the turn's `serverTurnReadyTsMs` (`server_turn_ready_ts_ms`). SAA then stops holding the user's next utterance for that turn, instead of waiting up to 5 s. It returns `false` without sending for a turn with no timestamp (older servers) or a closed socket, and is never queued for a reconnect.
+- `attenlabs-saa`: `TurnReadyEvent.server_turn_ready_ts_ms`, the turn's stamp for `no_reply()` (`None` from servers that predate it). `@attenlabs/saa-js` already carries it as `serverTurnReadyTsMs`.
+- **Barge-in, opt-in:** `interrupts: true` (`interrupts=True`) asks the server for `interrupt` events when the user talks over the assistant. In direct mode it adds `interrupts=1` to the socket URL (an `interrupts` already in the URL is kept); in broker mode it adds `interrupts: true` to the `/allocate` body. The model serving the session decides whether it gets it. Ask only on echo-cancelled audio.
+- **`started` says what the session got:** `{ sessionId, interrupts }` in JS. In Python it is a `StartedEvent` with `session_id` and `interrupts`, passed to `on_started` listeners that take an argument. `interrupts` is `null` (`None`) from servers that predate it. Listeners without arguments keep working.
+- **New `interruptsOff` event** (`on_interrupts_off`, `InterruptsOffEvent`) with `{ reason }`, when the server turns barge-in off for the session (`"loop_breaker"`: repeated interrupts on the assistant's own voice). Before, that `config` message was dropped.
+
 ## 2026-12-03
 
 ### `attenlabs-saa` 0.9.2 · `@attenlabs/saa-js` 0.8.2
