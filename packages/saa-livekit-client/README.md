@@ -91,7 +91,7 @@ if __name__ == "__main__":
 ```
 
 That's the whole integration. Works with any LiveKit pipeline, including `RealtimeModel`
-speech-to-speech. Runnable variants are in the [`examples/livekit/`](https://github.com/attenlabs/saa-sdk/tree/main/examples/livekit)
+speech-to-speech. Runnable variants are in the [`examples/livekit/`](https://github.com/attenlabs/saa-sdk/tree/dev/examples/livekit)
 samples. These need `livekit-agents>=1.0`, verified on the current 1.5.x/1.6.x line.
 (`WorkerOptions(entrypoint_fnc=...)` also works and is the older idiom.)
 

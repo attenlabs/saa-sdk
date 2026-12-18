@@ -41,7 +41,7 @@ If you discover a security issue in the SAA SDKs, the cloud service, or any fram
 SAA tokens (the `SAA_API_KEY` env var, or the `token` field passed to `AttentionClient`) are bearer credentials, treat them like any other API key.
 
 - **Server-issued, short-lived for browser surfaces.** Production browser deployments should mint a short-lived token server-side per session (see [`examples/livekit/web/token_server.py`](./examples/livekit/web/token_server.py) for the token-broker shape). Long-lived tokens should never ship in untrusted bundles.
-- **Rotate on suspected compromise.** Re-issue via [attentionlabs.ai](https://attentionlabs.ai); the previous token continues to work until its TTL expires unless explicitly revoked.
+- **Rotate on suspected compromise.** Re-issue via the [dashboard](https://attentionlabs.ai/dashboard/); the previous token continues to work until its TTL expires unless explicitly revoked.
 - **Per-token kill switch.** The cloud service can invalidate a token immediately on request to security@attentionlabs.ai.
 - **Never paste a token into a public repo, pastebin, or screenshot.** Treat them the way you'd treat an OpenAI key.
 

@@ -23,7 +23,7 @@ pip install saa-livekit-client     # Python (LiveKit)
 pip install saa-pipecat-client     # Python (Pipecat on Daily)
 ```
 
-Get an API key at https://attentionlabs.ai.
+Get an API key at https://attentionlabs.ai/dashboard/
 
 ## Quickstart
 
