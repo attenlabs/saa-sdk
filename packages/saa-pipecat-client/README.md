@@ -245,7 +245,7 @@ and Pipecat Cloud. No extra deployment knobs.
 ## Docs
 
 - Integration guide: [attentionlabs.ai/docs/integrations/pipecat](https://attentionlabs.ai/docs/integrations/pipecat)
-- Examples: [`examples/pipecat/`](https://github.com/attenlabs/saa-sdk/tree/main/examples/pipecat)
+- Examples: [`examples/pipecat/`](https://github.com/attenlabs/saa-sdk/tree/dev/examples/pipecat)
 
 ## License
 

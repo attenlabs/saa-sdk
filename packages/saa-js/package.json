@@ -2,7 +2,7 @@
   "name": "@attenlabs/saa-js",
   "version": "0.9.0",
   "author": "Attention Labs <omar@attentionlabs.ai>",
-  "homepage": "https://attentionlabs.ai",
+  "homepage": "https://attentionlabs.ai/docs/js/",
   "description": "Browser/JavaScript SDK for SAA, the addressee layer for voice agents — emits a turn_ready event per device-directed utterance so only speech meant for your agent reaches your STT, LLM, or TTS. No wake word.",
   "type": "module",
   "main": "./dist/index.js",
@@ -55,7 +55,7 @@
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "git+https://github.com/attenlabs/saa-sdk.git", "directory": "packages/saa-js" },
   "bugs": { "url": "https://github.com/attenlabs/saa-sdk/issues" },
-  "changelog": "https://github.com/attenlabs/saa-sdk/blob/main/CHANGELOG.md",
+  "changelog": "https://github.com/attenlabs/saa-sdk/blob/dev/CHANGELOG.md",
   "devDependencies": {
     "typescript": "^5.4.0"
   }

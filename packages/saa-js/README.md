@@ -6,7 +6,7 @@ The mental model is simple: audio in -> addressee gate (the SAA decision) -> onl
 
 ## Sign up
 
-Get your API key at [attentionlabs.ai](https://attentionlabs.ai).
+Get your API key in the dashboard at [attentionlabs.ai/dashboard](https://attentionlabs.ai/dashboard/).
 
 ## Install
 
@@ -40,7 +40,7 @@ await client.start({ videoElement: videoEl });
 
 | Option             | Type     | Default                              | Description |
 | ------------------ | -------- | ------------------------------------ | ----------- |
-| `token`            | string   | none                                    | Your API key from attentionlabs.ai. |
+| `token`            | string   | none                                    | Your API key from the dashboard. |
 | `initialThreshold` | number   | `0.7`                                | Confidence threshold for predictions (0-1). |
 | `enableAudio`      | boolean  | `true`                               | Capture the mic internally. Set `false` to push audio via `feedAudio()`. |
 | `enableVideo`      | boolean  | `true`                               | Capture the camera internally. Set `false` for audio-only or to push frames via `feedVideo()`. |
