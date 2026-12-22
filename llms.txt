@@ -10,7 +10,7 @@ The mental model: audio in -> addressee gate (the SAA decision) -> only addresse
 - Python (streaming SDK): `pip install "attenlabs-saa[capture]"` for the SDK's own mic and camera; plain `attenlabs-saa` is the wire only, for audio you push with `feed_audio()`
 - Python (LiveKit): `pip install saa-livekit-client`
 - Python (Pipecat on Daily): `pip install saa-pipecat-client`
-- API key: https://attentionlabs.ai
+- API key: https://attentionlabs.ai/dashboard/
 
 ## Quickstart
 

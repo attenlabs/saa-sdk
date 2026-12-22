@@ -8,7 +8,7 @@ Every voice pipeline has the same problem: the microphone hears everything, but 
 
 ## Sign up
 
-Get your API key at [attentionlabs.ai](https://attentionlabs.ai).
+Get your API key in the dashboard at [attentionlabs.ai/dashboard](https://attentionlabs.ai/dashboard/).
 
 **You need your API key for this project to work**
 
@@ -131,7 +131,7 @@ client.start()                       # opens the WebSocket; captures nothing its
 client.feed_audio(pcm_chunk)         # bytes (int16 LE), np.int16, or np.float32 [-1, 1]
 ```
 
-`feed_audio` accepts arbitrary chunk sizes and re-chunks internally to the wire's 100 ms blocks; pass `sample_rate=` if your audio isn't already 16 kHz and it'll resample. Calling it while `enable_audio=True` raises (that would double the audio source). A runnable ElevenLabs Conversational AI example lives in [`saa-sdk/examples/elevenlabs`](https://github.com/attenlabs/saa-sdk/tree/main/examples/elevenlabs).
+`feed_audio` accepts arbitrary chunk sizes and re-chunks internally to the wire's 100 ms blocks; pass `sample_rate=` if your audio isn't already 16 kHz and it'll resample. Calling it while `enable_audio=True` raises (that would double the audio source). A runnable ElevenLabs Conversational AI example lives in [`saa-sdk/examples/elevenlabs`](https://github.com/attenlabs/saa-sdk/tree/dev/examples/elevenlabs).
 
 Frames work the same way, construct with `enable_video=False` and push with `feed_video()`. Pass `server_profile="default"` as well: `enable_video=False` on its own selects the `audio_only` server profile, which ignores the frames.
 

@@ -35,8 +35,8 @@ dependencies = [
 Homepage = "https://attentionlabs.ai"
 Source = "https://github.com/attenlabs/saa-sdk"
 Issues = "https://github.com/attenlabs/saa-sdk/issues"
-Documentation = "https://attentionlabs.ai/docs/integrations/pipecat"
-Changelog = "https://github.com/attenlabs/saa-sdk/blob/main/CHANGELOG.md"
+Documentation = "https://attentionlabs.ai/docs/integrations/pipecat/"
+Changelog = "https://github.com/attenlabs/saa-sdk/blob/dev/CHANGELOG.md"
 
 [tool.setuptools]
 packages = ["saa_pipecat_client"]

@@ -48,6 +48,12 @@ Published registries:
 - Utterance handling, in preview. Opt in with `utterance_handling=True` (`utteranceHandling: true` in JS) and the server segments speech into utterances, transcribes each one, and scores whether it was aimed at the device or at a person. Each arrives as an `utterance_ended` event (`utteranceEnded`) with the text, the verdict, and the utterance audio; `utterance_config` (`utteranceConfig`) says whether the feature is on for the session. The stream is independent of `turn_ready`: drive your LLM from one or the other.
 - The classifier is conditioned on the preceding dialogue, so feed back every assistant response, as spoken, with `add_assistant_turn()` (`addAssistantTurn()`). `set_utterance_threshold()` sets the one-sided decision threshold and `clear_utterance_history()` starts a new conversation (`setUtteranceThreshold()`, `clearUtteranceHistory()`).
 
+### `saa-livekit-client` 0.4 · `saa-pipecat-client` 0.4
+
+- Utterance handling, in preview, for the LiveKit and Pipecat-on-Daily clients. Opt in with `start_attention_session(..., utterance_handling=True)`. Each utterance arrives as an `UtteranceEndedEvent` through `@engine.on_utterance_ended`; `UtteranceConfigEvent` (`@engine.on_utterance_config`) says whether the feature is on for the session.
+- New engine actions: `await engine.add_assistant_turn(text)`, `await engine.set_utterance_threshold(...)` and `await engine.clear_utterance_history()`, matching the streaming SDKs above.
+- As in the streaming SDKs, the utterance stream is independent of `TurnReadyEvent`: drive your LLM from one or the other.
+
 ## 2026-08-13
 
 ### `attenlabs-saa` 0.8.0
@@ -129,6 +135,8 @@ Published registries:
 - The `livekit/web` and `pipecat/web` browser samples now render the native warmup and AI-responding states (the prediction card shows a distinct "responding" colour during AI playback instead of "silent").
 
 ## Streaming SDKs, 0.3.x
+
+Published 2026-05-14 (0.3.0, both SDKs), 2026-05-18 (`@attenlabs/saa-js` 0.3.1) and 2026-05-19 (`attenlabs-saa` 0.3.1).
 
 ### `@attenlabs/saa-js`
 
