@@ -85,18 +85,26 @@ running.
 
 A live phone call bills per minute on both SAA and Twilio, so a stuck or
 abandoned stream is a money leak. The adapter ships several optional ceilings,
-all configured via the environment (see `.env.example`). They default to
-**off/permissive** so a fresh checkout behaves exactly as before; opt in for
-production:
+all configured via the environment (see `.env.example`):
 
 | Env var | Default | Effect |
 |---|---|---|
-| `MAX_CALL_DURATION_SECONDS` | `0` (off) | Force-disconnect a call past this wall-clock duration. `1800` (30 min) recommended for production. |
+| `MAX_CALL_DURATION_SECONDS` | `3600` (1 h) | Force-disconnect a call past this wall-clock duration. |
 | `IDLE_HANGUP_SECONDS` | `0` (off) | Hang up after this long with no inbound media. |
-| `MAX_CONCURRENT_CALLS` | `0` (off) | Reject new inbound calls once this many are active (`1013 Try Again Later`). |
+| `MAX_CONCURRENT_CALLS` | `10` | Reject a call's stream, inbound or outbound, once this many are active (`1013 Try Again Later`). |
 | `TWILIO_WS_IDLE_TIMEOUT` | `60` (on) | Close the Twilio WebSocket if no frame arrives for this long. A live call sends media every 20 ms, so this only reaps dead/half-open sockets. |
 | `BRIDGE_OPEN_TIMEOUT` | `10.0` (on) | Tear the call down if the bridge's `open()` (which may dial an upstream LLM) hangs past this. |
 | `REQUIRE_TWILIO_SIGNATURE` | unset (off) | Fail closed if a request arrives without a valid `X-Twilio-Signature`. Set to `1` **and** set `TWILIO_AUTH_TOKEN` in production. |
+
+Each call's `/twilio` stream must carry the token that `/voice` or
+`/voice/outbound` put in its TwiML; any other connection is closed before SAA or
+the bridge starts. If you write your own TwiML, route the call through one of
+those webhooks. Each token works once per server process, within 10 minutes. It only protects you when `TWILIO_AUTH_TOKEN` is set,
+because without it the webhooks answer anyone.
+
+Upgrading: an `.env` copied from an earlier version still has
+`MAX_CALL_DURATION_SECONDS=0` and `MAX_CONCURRENT_CALLS=0`, which keep both
+limits off. Delete those two lines to get the defaults above.
 
 The two on-by-default timeouts (`TWILIO_WS_IDLE_TIMEOUT`, `BRIDGE_OPEN_TIMEOUT`)
 only reap zombie/stalled calls; they never cut a call that is actively

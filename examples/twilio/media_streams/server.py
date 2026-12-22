@@ -40,6 +40,7 @@ What this file does:
 * enforces optional cost/abuse ceilings, max call duration, idle hangup,
   max concurrent calls, a dead-socket WS idle timeout, and a bounded bridge
   ``open()`` (all configured via the environment; see the Config block)
+* starts a call only for a ``/twilio`` stream carrying the token ``/voice`` issued
 * gates every call through SAA using ``enable_audio=False`` / ``enable_video=False``
   plus the SDK's public ``feed_audio()`` API (no local mic / cam is opened)
 * paces outbound TTS at Twilio's recommended ~20 ms cadence so barge-in
@@ -63,9 +64,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 import uuid
@@ -73,6 +77,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional, Union
+from urllib.parse import parse_qsl
 
 try:
     from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -128,22 +133,21 @@ SAA_WAIT_READY_SECONDS = float(os.environ.get("SAA_WAIT_READY_SECONDS", "3.0"))
 RESPONDING_TAIL_SECONDS = float(os.environ.get("RESPONDING_TAIL_SECONDS", "0.25"))
 
 # ── Hardening knobs ──────────────────────────────────────────────────────
-# All default OFF/permissive so a fresh checkout behaves exactly as before;
-# operators opt in to cost/abuse ceilings via the environment. The two that
-# default ON (WS idle + bridge-open timeouts) only reap zombie/stalled calls
-# and never cut a legitimate, actively-streaming call.
+# Cost/abuse ceilings, set via the environment. The WS idle and bridge-open
+# timeouts only reap zombie/stalled calls and never cut a legitimate,
+# actively-streaming call.
 #
 # Hard cap on a single call's wall-clock duration. SAA/Twilio bill per
 # minute, so a stuck stream that never sends a `stop` is a money leak.
-# "0" disables the cap (default). Set e.g. "1800" (30 min) in production.
-MAX_CALL_DURATION_SECONDS = float(os.environ.get("MAX_CALL_DURATION_SECONDS", "0"))
+# Default 3600 (1 h); "0" disables the cap.
+MAX_CALL_DURATION_SECONDS = float(os.environ.get("MAX_CALL_DURATION_SECONDS", "3600"))
 # Hang up a call that has gone fully idle (no inbound media AND nothing
 # flowing outbound) for this long. Guards against carriers that hold a
 # stream open after the human is gone. "0" disables (default).
 IDLE_HANGUP_SECONDS = float(os.environ.get("IDLE_HANGUP_SECONDS", "0"))
-# Reject new inbound calls once this many are already active (back-pressure
-# / abuse ceiling). "0" disables the limit (default).
-MAX_CONCURRENT_CALLS = int(os.environ.get("MAX_CONCURRENT_CALLS", "0"))
+# Reject a new call's stream once this many are already active (back-pressure
+# / abuse ceiling). Default 10; "0" disables the limit.
+MAX_CONCURRENT_CALLS = int(os.environ.get("MAX_CONCURRENT_CALLS", "10"))
 # Close the Twilio Media Streams WebSocket if no frame of ANY kind arrives
 # for this long. Twilio sends media every 20 ms on a live call, so a 60 s
 # gap means the socket is dead, reap it instead of leaking the task/SAA
@@ -522,8 +526,6 @@ def _validate_twilio_signature(request: Request, body: bytes) -> None:
     content_type = request.headers.get("content-type", "")
     params: dict[str, str] = {}
     if content_type.startswith("application/x-www-form-urlencoded"):
-        from urllib.parse import parse_qsl
-
         params = dict(parse_qsl(body.decode("utf-8"), keep_blank_values=True))
     elif content_type.startswith("application/json"):
         # Twilio's signature for JSON bodies hashes the raw body bytes
@@ -558,6 +560,70 @@ def _twilio_client():
     return client
 
 
+# Proof that a /twilio socket belongs to a call our webhook answered. Keyed to
+# the auth token so it also verifies on another worker; without one, per process.
+STREAM_TOKEN_PARAM = "streamToken"
+STREAM_TOKEN_TTL_SECONDS = 600  # covers a long greeting before <Stream> connects
+START_TIMEOUT_SECONDS = 10.0
+_STREAM_TOKEN_KEY = TWILIO_AUTH_TOKEN.encode() or secrets.token_bytes(32)
+_used_stream_tokens: dict[str, float] = {}  # token -> when it expires; per process
+if not TWILIO_AUTH_TOKEN:
+    log.warning("TWILIO_AUTH_TOKEN is not set: anyone who finds this server's URL can start billed calls")
+
+
+def _stream_token_mac(call_sid: str, expires: str, nonce: str) -> str:
+    message = f"saa-stream:{call_sid}:{expires}:{nonce}".encode()
+    return hmac.new(_STREAM_TOKEN_KEY, message, hashlib.sha256).hexdigest()
+
+
+def _issue_stream_token(body: bytes) -> dict[str, str]:
+    """``<Parameter>`` tying the stream to the CallSid in this webhook."""
+    call_sid = dict(parse_qsl(body.decode("utf-8"))).get("CallSid", "")
+    if not call_sid:
+        raise HTTPException(status_code=400, detail="missing CallSid")
+    expires = str(int(time.time()) + STREAM_TOKEN_TTL_SECONDS)
+    nonce = secrets.token_hex(8)
+    return {STREAM_TOKEN_PARAM: f"{expires}.{nonce}.{_stream_token_mac(call_sid, expires, nonce)}"}
+
+
+def _stream_token_ok(call_sid: object, token: object) -> bool:
+    if not isinstance(call_sid, str) or not isinstance(token, str) or not call_sid:
+        return False
+    expires, _, rest = token.partition(".")
+    nonce, _, mac = rest.partition(".")
+    if not (expires.isascii() and expires.isdigit()) or int(expires) < time.time():
+        return False
+    if not hmac.compare_digest(mac.encode(), _stream_token_mac(call_sid, expires, nonce).encode()):
+        return False
+    now = time.time()
+    for used in [t for t, until in _used_stream_tokens.items() if until < now]:
+        del _used_stream_tokens[used]
+    if token in _used_stream_tokens:
+        return False
+    _used_stream_tokens[token] = int(expires)
+    return True
+
+
+async def _authentic_start(ws: WebSocket) -> Optional[str]:
+    """Return the raw ``start`` frame once its token checks out, else ``None``."""
+    async def _first_start() -> tuple[str, dict]:
+        while True:
+            raw = await ws.receive_text()
+            with suppress(json.JSONDecodeError):
+                msg = json.loads(raw)
+                if isinstance(msg, dict) and msg.get("event") == "start":
+                    return raw, msg
+
+    try:
+        raw, msg = await asyncio.wait_for(_first_start(), START_TIMEOUT_SECONDS)
+    except (asyncio.TimeoutError, WebSocketDisconnect):
+        return None
+    start = msg.get("start")
+    custom = start.get("customParameters") if isinstance(start, dict) else None
+    token = custom.get(STREAM_TOKEN_PARAM) if isinstance(custom, dict) else None
+    return raw if token and _stream_token_ok(start.get("callSid"), token) else None
+
+
 def _stream_url_for(request: Request) -> str:
     """Compute the wss:// URL Twilio should dial for this server."""
     if PUBLIC_HOSTNAME:
@@ -582,7 +648,9 @@ async def voice_inbound(request: Request) -> Response:
     """Twilio inbound voice webhook. Returns TwiML pointing at /twilio."""
     body = await request.body()
     _validate_twilio_signature(request, body)
-    twiml = twiml_for_stream(_stream_url_for(request))
+    twiml = twiml_for_stream(
+        _stream_url_for(request), custom_parameters=_issue_stream_token(body),
+    )
     return Response(content=twiml, media_type="application/xml")
 
 
@@ -598,6 +666,7 @@ async def voice_outbound(request: Request) -> Response:
     twiml = twiml_for_stream(
         _stream_url_for(request),
         greeting=os.environ.get("OUTBOUND_GREETING", "") or None,
+        custom_parameters=_issue_stream_token(body),
     )
     return Response(content=twiml, media_type="application/xml")
 
@@ -612,8 +681,6 @@ async def twilio_status(request: Request) -> Response:
     """
     body = await request.body()
     _validate_twilio_signature(request, body)
-    from urllib.parse import parse_qsl
-
     params = dict(parse_qsl(body.decode("utf-8"), keep_blank_values=True))
     call_sid = params.get("CallSid", "")
     status = params.get("CallStatus", "")
@@ -650,27 +717,43 @@ async def twilio_media_stream(ws: WebSocket) -> None:
         await ws.close(code=1011)
         return
 
+    # Nothing billable starts until the stream proves it came from our webhook.
+    first_frame = await _authentic_start(ws)
+    if first_frame is None:
+        log.warning("rejected a /twilio stream without a valid token")
+        with suppress(Exception):
+            await ws.close(code=1008)
+        return
+
     # Concurrency ceiling (abuse / back-pressure guard). Reject the call
     # before we spend any SAA quota on it. "0" disables the limit.
-    if MAX_CONCURRENT_CALLS > 0:
+    with _AGGREGATE_LOCK:
+        active = _AGGREGATE_STATS["calls_active"]
+        full = 0 < MAX_CONCURRENT_CALLS <= active
+        if not full:
+            _AGGREGATE_STATS["calls_active"] += 1
+    if full:
+        log.warning(
+            "concurrent-call ceiling reached (%d active >= %d max), rejecting call",
+            int(active), MAX_CONCURRENT_CALLS,
+        )
+        with suppress(Exception):
+            await ws.close(code=1013)  # 1013 = Try Again Later
+        return
+    try:
+        await _run_call(ws, first_frame)
+    finally:
         with _AGGREGATE_LOCK:
-            active = _AGGREGATE_STATS["calls_active"]
-        if active >= MAX_CONCURRENT_CALLS:
-            log.warning(
-                "concurrent-call ceiling reached (%d active >= %d max), rejecting call",
-                int(active), MAX_CONCURRENT_CALLS,
-            )
-            with suppress(Exception):
-                await ws.close(code=1013)  # 1013 = Try Again Later
-            return
+            _AGGREGATE_STATS["calls_active"] -= 1
 
+
+async def _run_call(ws: WebSocket, first_frame: Optional[str]) -> None:
     conn_id = uuid.uuid4().hex[:8]
     loop = asyncio.get_running_loop()
     bridge = await _make_bridge()
     stats = _CallStats()
     with _AGGREGATE_LOCK:
         _AGGREGATE_STATS["calls_total"] += 1
-        _AGGREGATE_STATS["calls_active"] += 1
 
     # AttentionClient is constructed with enable_audio=False / enable_video=False
     # so the SDK never opens the host's mic/camera. Phone audio reaches SAA
@@ -815,9 +898,8 @@ async def twilio_media_stream(ws: WebSocket) -> None:
 
         Wakes once a second and force-disconnects the call if it has run
         past ``MAX_CALL_DURATION_SECONDS`` of wall clock, or has been fully
-        idle (no inbound media) for ``IDLE_HANGUP_SECONDS``. Both default
-        to 0 (disabled). A disabled watchdog still runs but never trips, so
-        the loop body stays trivial. ``call_started_at`` is only set once
+        idle (no inbound media) for ``IDLE_HANGUP_SECONDS``. "0" disables
+        either. ``call_started_at`` is only set once
         the ``start`` event lands, so the duration cap times from answer.
         """
         if MAX_CALL_DURATION_SECONDS <= 0 and IDLE_HANGUP_SECONDS <= 0:
@@ -931,12 +1013,14 @@ async def twilio_media_stream(ws: WebSocket) -> None:
 
     try:
         while True:
+            if first_frame is not None:
+                raw, first_frame = first_frame, None
             # Reap a dead socket: a live Twilio call sends a frame every
             # 20 ms, so no frame of any kind for TWILIO_WS_IDLE_TIMEOUT
             # means the stream is gone. Bounds the receive so a half-open
             # connection can't leak the task + SAA session indefinitely.
             # "0" disables the bound (block forever, original behaviour).
-            if TWILIO_WS_IDLE_TIMEOUT > 0:
+            elif TWILIO_WS_IDLE_TIMEOUT > 0:
                 try:
                     raw = await asyncio.wait_for(
                         ws.receive_text(), TWILIO_WS_IDLE_TIMEOUT,
@@ -964,9 +1048,13 @@ async def twilio_media_stream(ws: WebSocket) -> None:
                           conn_id, msg.get("protocol"), msg.get("version"))
 
             elif event == "start":
+                if session is not None:
+                    log.warning("[twilio %s] repeated start ignored", conn_id)
+                    continue
                 start = msg.get("start") or {}
                 stream_sid = start.get("streamSid") or ""
-                custom = start.get("customParameters") or {}
+                custom = dict(start.get("customParameters") or {})
+                custom.pop(STREAM_TOKEN_PARAM, None)
                 call_ctx = CallContext(
                     call_sid=start.get("callSid", ""),
                     stream_sid=stream_sid,
@@ -1138,7 +1226,6 @@ async def twilio_media_stream(ws: WebSocket) -> None:
             await bridge.close()
         duration = time.monotonic() - stats.started_at
         with _AGGREGATE_LOCK:
-            _AGGREGATE_STATS["calls_active"] -= 1
             _AGGREGATE_STATS["audio_bytes_in_total"] += stats.audio_bytes_in
             _AGGREGATE_STATS["audio_bytes_out_total"] += stats.audio_bytes_out
             _AGGREGATE_STATS["turn_ready_total"] += stats.turn_ready_count

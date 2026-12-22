@@ -90,7 +90,7 @@ One env file, [`.env.example`](./.env.example) in this directory:
 - **Narrowband signal.** Twilio PSTN audio is μ-law G.711 @ 8 kHz, band-limited to ~3.4 kHz. SAA performs best on wideband audio, so narrowband telephony degrades classification confidence compared to a 16 kHz microphone feed.
 - **Call quality dependence.** Reliability tracks carrier signal quality. A lossy or heavily compressed leg (VoIP -> PSTN handoff, weak cellular, echo-heavy room) degrades the PCM fed to SAA and can raise the false-reject rate.
 - **End-of-turn latency.** The adapter accumulates Twilio's 20 ms inbound frames into 100 ms SAA frames before forwarding. SAA's turn accumulator adds additional latency; under continuous cross-talk very long utterances may be cut off at the maximum turn length.
-- **Signature validation is optional in dev.** `X-Twilio-Signature` is validated only when `TWILIO_AUTH_TOKEN` is set. Always set it in production; an unsigned POST to `/voice` is enough for an attacker to redirect callers to a stream URL of their choice.
+- **Signature validation is optional in dev.** `X-Twilio-Signature` is validated only when `TWILIO_AUTH_TOKEN` is set. Set it before you expose the server, including through ngrok: without it, anyone who finds the URL can start calls billed to you.
 
 ## Recommended usage
 
