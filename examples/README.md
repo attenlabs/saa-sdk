@@ -57,7 +57,7 @@ SAA runs browser-side (no Python media-participant SDK exists for Stream). The `
 |---|---|---|
 | [`stream/web/`](./stream/web) | SAA + Stream Video (`default` call type): multimodal prediction overlay with local camera preview, voice AI optional. | `uvicorn token_server:app --port 8000` |
 
-Needs `STREAM_API_KEY`, `STREAM_API_SECRET`, and `SAA_API_KEY`. `OPENAI_API_KEY` is optional (enables voice AI). The FastAPI token server uses the `getstream` Python SDK to mint correctly-formatted JWTs and create calls server-side. See [`stream/README.md`](./stream/README.md).
+Needs `STREAM_API_KEY` and `STREAM_API_SECRET` in `.env`; the SAA token and the optional OpenAI key (enables voice AI) are pasted into the page. The FastAPI token server uses the `getstream` Python SDK to mint correctly-formatted JWTs and create calls server-side. See [`stream/README.md`](./stream/README.md).
 
 ## ElevenLabs Conversational AI
 

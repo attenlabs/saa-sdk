@@ -43,7 +43,7 @@ Unlike LiveKit and Pipecat (where a server-side agent joins the room), Stream Vi
 ```bash
 cd examples/stream/web
 pip install -r requirements.txt && npm install
-cp ../.env.example .env   # fill in STREAM_API_KEY, STREAM_API_SECRET, SAA_API_KEY
+cp ../.env.example .env   # fill in STREAM_API_KEY, STREAM_API_SECRET
 uvicorn token_server:app --port 8000
 ```
 

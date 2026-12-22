@@ -96,15 +96,6 @@ header h1 {
 .config-field input:focus { border-color: rgba(0, 95, 255, 0.5); }
 .config-field input::placeholder { color: #3a5050; }
 
-/* green tint when the value comes from the server .env */
-.config-field.server-configured input {
-  border-color: rgba(58, 240, 160, 0.3);
-  background: rgba(58, 240, 160, 0.04);
-}
-.config-field.server-configured input::placeholder {
-  color: rgba(58, 240, 160, 0.6);
-}
-
 /* ── Prediction card ── */
 #prediction {
   --state: var(--class-0);

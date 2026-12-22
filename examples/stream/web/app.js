@@ -34,21 +34,6 @@ const params = new URLSearchParams(location.search);
 if (params.get("token"))      inputToken.value  = params.get("token");
 if (params.get("openai_key")) inputOpenai.value = params.get("openai_key");
 
-// Pre-fetch /config — no side effects, marks server-configured fields green
-(async () => {
-  try {
-    const cfg = await fetch("/config").then(r => r.json());
-    if (cfg.saaConfigured && !inputToken.value) {
-      inputToken.placeholder = "✓ configured via server .env";
-      inputToken.closest(".config-field")?.classList.add("server-configured");
-    }
-    if (cfg.openaiConfigured && !inputOpenai.value) {
-      inputOpenai.placeholder = "✓ configured via server .env";
-      inputOpenai.closest(".config-field")?.classList.add("server-configured");
-    }
-  } catch {}
-})();
-
 document.getElementById("btn-start").onclick = start;
 document.getElementById("btn-stop").onclick  = stop;
 
@@ -73,18 +58,18 @@ async function start() {
     setStatus(`error: ${err.message}`);
     showError(
       `Could not start a session: ${err.message}\n\n` +
-      `Check that token_server.py is running and STREAM_API_KEY + SAA_API_KEY are set in .env.`,
+      `Check that token_server.py is running and STREAM_API_KEY + STREAM_API_SECRET are set in .env.`,
     );
     document.getElementById("btn-start").disabled = false;
     return;
   }
 
-  const saaToken  = session.saaToken  || inputToken.value.trim();
-  const openaiKey = inputOpenai.value.trim() || session.openaiApiKey || null;
+  const saaToken  = inputToken.value.trim();
+  const openaiKey = inputOpenai.value.trim() || null;
 
   if (!saaToken) {
     setStatus("error: no SAA token");
-    showError("No SAA token found. Set SAA_API_KEY in .env or enter it above.");
+    showError("No SAA token found. Enter it above.");
     document.getElementById("btn-start").disabled = false;
     return;
   }

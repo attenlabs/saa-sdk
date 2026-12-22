@@ -18,14 +18,6 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 logger = logging.getLogger("token-server")
 logging.basicConfig(level=logging.INFO)
 
-_VOICE_AGENT_KEYS = ("OPENAI_API_KEY",)
-
-
-def _voice_agent_enabled() -> tuple[bool, list[str]]:
-    missing = [k for k in _VOICE_AGENT_KEYS if not os.environ.get(k)]
-    return (not missing, missing)
-
-
 def _require(name: str) -> str:
     val = os.environ.get(name)
     if not val:
@@ -44,32 +36,9 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def _log_mode() -> None:
-    enabled, missing = _voice_agent_enabled()
-    if enabled:
-        logger.info("Voice agent mode ENABLED (OpenAI Realtime in browser)")
-    else:
-        logger.warning(
-            "Voice agent mode DISABLED — missing %s; overlay-only mode",
-            ", ".join(missing),
-        )
-
     for key in ("STREAM_API_KEY", "STREAM_API_SECRET"):
         if not os.environ.get(key):
             logger.warning("%s is not set; /session will return 503.", key)
-
-    if not os.environ.get("SAA_API_KEY"):
-        logger.warning(
-            "SAA_API_KEY is not set — users must paste their SAA token manually in the UI."
-        )
-
-
-@app.get("/config")
-async def config() -> dict:
-    """Lightweight probe — no side effects. Tells the UI what is server-configured."""
-    return {
-        "saaConfigured":    bool(os.environ.get("SAA_API_KEY")),
-        "openaiConfigured": bool(os.environ.get("OPENAI_API_KEY")),
-    }
 
 
 @app.get("/session")
@@ -102,18 +71,13 @@ async def session(room: str = Query(default=None)) -> dict:
     except Exception as exc:
         logger.warning("call.get_or_create failed (non-fatal): %s", exc)
 
-    enabled, missing = _voice_agent_enabled()
-
+    # SAA and OpenAI keys are never served: the user pastes them into the page.
     return {
-        "callId":               call_id,
-        "callType":             "default",
-        "userId":               user_id,
-        "userToken":            user_token,
-        "streamApiKey":         api_key,
-        "saaToken":             os.environ.get("SAA_API_KEY", ""),
-        "openaiApiKey":         os.environ.get("OPENAI_API_KEY", ""),
-        "voiceAgentEnabled":    enabled,
-        "voiceAgentMissingEnv": missing,
+        "callId":       call_id,
+        "callType":     "default",
+        "userId":       user_id,
+        "userToken":    user_token,
+        "streamApiKey": api_key,
     }
 
 

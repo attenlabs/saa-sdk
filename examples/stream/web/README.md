@@ -19,7 +19,7 @@ Both SAA and the call client run entirely in the browser. Stream Video has no Py
 2. **SAA warmup** — `AttentionClient` captures mic + camera, warms up the model (~12 s). Prediction card shows indeterminate sweep during warmup.
 3. **Stream call joined** — simultaneously with SAA startup; camera/mic published to Stream SFU.
 4. **Live prediction** — per-frame: class 0 = silent, class 1 = human side-talk, class 2 = device-directed.
-5. **Turn ready** — device-directed utterance forwarded to OpenAI Realtime (if `OPENAI_API_KEY` set); AI responds via audio.
+5. **Turn ready** — device-directed utterance forwarded to OpenAI Realtime (if an OpenAI key was entered); AI responds via audio.
 6. **Stop** — leaves Stream call, stops SAA, tears down LLM bridge.
 
 > SAA and Stream Video each capture the camera independently. Modern browsers share the physical device between both; no conflict occurs in practice.
@@ -90,13 +90,11 @@ Edit `.env`:
 ```env
 STREAM_API_KEY=your_stream_api_key        # Stream dashboard → App → API key
 STREAM_API_SECRET=your_stream_api_secret  # Stream dashboard → App → Secret
-SAA_API_KEY=your_saa_api_key              # attentionlabs.ai/dashboard
-OPENAI_API_KEY=sk-...                     # optional — enables voice AI
 ```
 
 Get Stream credentials at [dashboard.getstream.io](https://dashboard.getstream.io/) → your app → API & Authentication.
 
-When `SAA_API_KEY` and `OPENAI_API_KEY` are set in `.env`, their input fields show **✓ configured via server .env** in green — you can click Start without entering anything.
+The SAA token ([attentionlabs.ai/dashboard](https://attentionlabs.ai/dashboard)) and the optional OpenAI key are pasted into the page, not stored in `.env`: the server never sends them to the browser.
 
 ### 3. Run
 
@@ -104,14 +102,14 @@ When `SAA_API_KEY` and `OPENAI_API_KEY` are set in `.env`, their input fields sh
 uvicorn token_server:app --port 8000
 ```
 
-Open **http://localhost:8000** and click **Start**.
+Open **http://localhost:8000**, paste your SAA token (and optionally an OpenAI key), and click **Start**.
 
 ## Modes
 
 | Mode | What you need | Behaviour |
 |------|---------------|-----------|
 | Overlay only | SAA token | Prediction overlay on Stream call; no AI response |
-| Voice AI | SAA token + `OPENAI_API_KEY` | AI responds via speech when class 2 detected |
+| Voice AI | SAA token + OpenAI key | AI responds via speech when class 2 detected |
 
 ## Threshold tuning
 
@@ -137,8 +135,7 @@ Browser
       call.state.participants$ → participant count
 
 Server (FastAPI token_server.py)
-  GET /config   → { saaConfigured, openaiConfigured }  ← no side effects
-  GET /session  → { callId, userToken, streamApiKey, saaToken, openaiApiKey, … }
+  GET /session  → { callId, callType, userId, userToken, streamApiKey }
                   uses getstream Python SDK: upsert_users + call.get_or_create
   GET /*        → StaticFiles
 ```
@@ -147,7 +144,7 @@ Server (FastAPI token_server.py)
 
 | File | Purpose |
 |------|---------|
-| `token_server.py` | FastAPI: `/config`, `/session`, static files; uses `getstream` SDK |
+| `token_server.py` | FastAPI: `/session`, static files; uses `getstream` SDK |
 | `requirements.txt` | Python deps (`getstream>=3.0.0`, `fastapi`, `uvicorn`, …) |
 | `index.html` | Pipecat-style UI: config panel, prediction card, video preview, Start/Stop |
 | `app.js` | Stream Video + SAA wiring |
@@ -155,4 +152,4 @@ Server (FastAPI token_server.py)
 | `llm.js` | OpenAI Realtime bridge (same as `examples/web/llm.js`) |
 | `package.json` | npm: `@attenlabs/saa-js` |
 
-> **Security:** `/session` returns the Stream API key and SAA token to the browser. Fine for local development; in production serve from an authenticated endpoint.
+> **Security:** `/session` is unauthenticated and mints a Stream user token for any caller. Local demo only; in production serve it from an authenticated endpoint. The OpenAI key you paste is used directly from the browser.
