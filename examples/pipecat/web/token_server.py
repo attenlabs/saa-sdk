@@ -1,15 +1,16 @@
 # All-in-one dev /session endpoint for the SAA + Daily web demo — NOT for production
 import asyncio
+import ipaddress
 import logging
 import os
+import secrets
 import time
 from pathlib import Path
-from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
 from saa_pipecat_client import attention_agent_token, start_attention_session
@@ -39,12 +40,38 @@ def _require(name: str) -> str:
 
 
 app = FastAPI()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+
+def _known_host(header: str) -> bool:
+    # parsed here: request.url falls back to our own address on a malformed Host
+    try:
+        host = urlsplit(f"//{header}").hostname or ""
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host == os.environ.get("DEMO_HOSTNAME", "").strip().lower():
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _require_same_origin(request: Request) -> None:
+    """Each /session is billed, so another website must not be able to start one."""
+    # a site can point its own name at this machine, so the name must be ours too
+    if not _known_host(request.headers.get("host", "")):
+        raise HTTPException(403, "to open the demo at this address, set DEMO_HOSTNAME to it in .env")
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        allowed = site in ("same-origin", "none")
+    else:  # older browsers, or plain http on a LAN address
+        origin = request.headers.get("origin")
+        allowed = origin is None or urlsplit(origin).netloc == request.headers.get("host")
+    if not allowed:
+        raise HTTPException(403, "open the demo page from this server")
 
 
 _agent_tasks: dict[str, asyncio.Task] = {}
@@ -135,7 +162,7 @@ def _daily_credential_hint() -> str:
 
 
 async def _create_daily_room() -> dict:
-    name = f"saa-demo-{int(time.time())}"
+    name = f"saa-demo-{secrets.token_hex(8)}"
     exp = int(time.time()) + 3600
     async with httpx.AsyncClient(timeout=20.0) as http:
         r = await http.post(
@@ -155,17 +182,13 @@ async def _create_daily_room() -> dict:
 
 
 def _daily_error_detail(action: str, resp: httpx.Response) -> str:
-    body = resp.text
+    logger.error("daily %s failed (%s): %s", action, resp.status_code, resp.text)
     if resp.status_code in (400, 401):
-        return (
-            f"daily {action} failed ({resp.status_code}). "
-            f"Daily said: {body}\n\n"
-            f"{_daily_credential_hint()}\n\n"
-            f"Key fingerprint (first4…last4): {_daily_key_fingerprint()}. "
-            f"Compare it against the value shown at "
-            f"https://dashboard.daily.co -> Developers."
+        logger.error(
+            "%s Key fingerprint: %s. Compare it against https://dashboard.daily.co -> Developers.",
+            _daily_credential_hint(), _daily_key_fingerprint(),
         )
-    return f"daily {action} failed ({resp.status_code}): {body}"
+    return f"daily {action} failed ({resp.status_code}); see the server log"
 
 
 async def _mint_meeting_token(
@@ -223,18 +246,12 @@ async def _spawn_voice_agent(
     logger.info("voice agent spawned for room=%s (task=%s)", room_url, task.get_name())
 
 
-@app.get("/session")
-async def session(room: Optional[str] = None) -> dict:
-    if room:
-        room_name = room
-        domain = os.environ.get("DAILY_DOMAIN")
-        if not domain:
-            raise HTTPException(400, "DAILY_DOMAIN must be set to use ?room=")
-        room_url = f"https://{domain}.daily.co/{room_name}"
-    else:
-        info = await _create_daily_room()
-        room_name = info["name"]
-        room_url = info["url"]
+@app.post("/session")
+async def session(request: Request) -> dict:
+    _require_same_origin(request)
+    info = await _create_daily_room()
+    room_name = info["name"]
+    room_url = info["url"]
 
     # SAA bot matches the human via participant["info"]["userName"], which
     # is the meeting token's user_name field — reuse the same string for both

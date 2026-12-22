@@ -37,7 +37,7 @@ async function start() {
   // fetch a Daily room + user token + summon the SAA bot for this session
   let payload;
   try {
-    const resp = await fetch(SESSION_ENDPOINT);
+    const resp = await fetch(SESSION_ENDPOINT, { method: "POST" });
     if (!resp.ok) {
       const body = await resp.text();
       throw new Error(`/session ${resp.status}: ${body}`);
