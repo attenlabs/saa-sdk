@@ -277,5 +277,14 @@ async def session(room: Optional[str] = None) -> dict:
     }
 
 
+class _PublicFiles(StaticFiles):
+    """.env sits in this folder, so dotfiles must never be served."""
+
+    async def get_response(self, path, scope):
+        if any(part.startswith(".") and part != "." for part in Path(path).parts):
+            raise HTTPException(404)
+        return await super().get_response(path, scope)
+
+
 # mounted after /session so the route resolves first
-app.mount("/", StaticFiles(directory=os.path.dirname(__file__), html=True), name="static")
+app.mount("/", _PublicFiles(directory=os.path.dirname(__file__), html=True), name="static")
