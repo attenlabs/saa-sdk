@@ -35,11 +35,23 @@ const GUIDE_STEPS = {
   DONE: 4,
 };
 
-// URL params: ?server=… ?token=… ?openai_key=… ?utterance=1
+// URL params: ?server=… ?utterance=1, and keys after the hash: #token=…&openai_key=…
 const params = new URLSearchParams(location.search);
 const serverOverride = params.get("server") || undefined;
-const urlToken = params.get("token");
-const urlOpenai = params.get("openai_key");
+// The browser never sends the part after # to a server. Keys in the query still
+// work for old links. Either way they leave the address bar and this history entry.
+const hashParams = new URLSearchParams(location.hash.slice(1));
+const urlToken = hashParams.get("token") ?? params.get("token");
+const urlOpenai = hashParams.get("openai_key") ?? params.get("openai_key");
+if (urlToken !== null || urlOpenai !== null) {
+  const clean = new URL(location.href);
+  for (const name of ["token", "openai_key"]) {
+    clean.searchParams.delete(name);
+    hashParams.delete(name);
+  }
+  clean.hash = hashParams.toString();
+  history.replaceState(null, "", clean);
+}
 const ENABLE_GREETING = !params.has("nogreet");
 // utterance handling (preview): transcript + addressee verdict per utterance, logged to the console
 const ENABLE_UTTERANCE = params.has("utterance");

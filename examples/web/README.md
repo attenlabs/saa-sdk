@@ -48,7 +48,9 @@ All optional. The token / key fields stay editable in the UI. URL params just au
 | `openai_key`  | Pre-fills the OpenAI key field.  Omit to just watch predictions and VAD.  |
 | `utterance`   | Opts into utterance handling (preview): one transcript + addressee verdict per utterance, logged to the console as `[saa] utterance #N`; LLM replies are fed back with `addAssistantTurn`. |
 
-Example: `/?token=al_live_…&openai_key=sk-…`
+Example: `/#token=al_live_…&openai_key=sk-…`
+
+Put keys after `#`: the browser does not send that part to any server, and the page removes it from the address bar once read. Do not share a link that contains a key.
 
 ## How it works
 

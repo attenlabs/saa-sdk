@@ -26,7 +26,7 @@ The SDK captures mic + webcam itself, streams to the hosted SAA inference server
 | [`python/`](./python) | `attenlabs-saa` in a terminal: live ConvoStatus predictions, VAD, and conversation state in an ASCII status panel; turns routed to OpenAI Realtime. | `python main.py` |
 | [`web/`](./web) | `@attenlabs/saa-js` in the browser: an orb UI + guided flow, turns routed to OpenAI Realtime. | `npx serve` |
 
-Both need only a `SAA_API_KEY` (the Python demo also accepts `--token`; the web demo takes the token in its UI or via `?token=`). An OpenAI key is optional, omit it to just watch predictions.
+Both need only a `SAA_API_KEY` (the Python demo also accepts `--token`; the web demo takes the token in its UI or via `#token=`). An OpenAI key is optional, omit it to just watch predictions.
 
 ## LiveKit Agents
 
