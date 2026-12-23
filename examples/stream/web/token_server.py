@@ -13,7 +13,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+# .env lives one folder up, outside the directory StaticFiles serves.
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 logger = logging.getLogger("token-server")
 logging.basicConfig(level=logging.INFO)

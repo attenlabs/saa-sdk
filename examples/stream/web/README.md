@@ -82,10 +82,10 @@ npm install
 ### 2. Configure
 
 ```bash
-cp ../.env.example .env
+cp ../.env.example ../.env
 ```
 
-Edit `.env`:
+Edit `examples/stream/.env`. Keep it out of `web/`: the token server serves that whole folder as static files.
 
 ```env
 STREAM_API_KEY=your_stream_api_key        # Stream dashboard → App → API key
